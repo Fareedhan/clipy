@@ -92,6 +92,31 @@ function lineAndColumn(text: string, offset: number): string {
   return `line ${before.length}, column ${before[before.length - 1].length + 1}`;
 }
 
+/**
+ * Offset of the first character no valid JSON could continue from, for when V8's message has no
+ * position ("Unexpected token 's', ..."). Finds the longest prefix that fails only because it ends.
+ */
+function badJsonOffset(text: string): number {
+  const onlyEnds = (end: number) => {
+    try {
+      JSON.parse(text.slice(0, end));
+      return true;
+    } catch (error) {
+      const message = String((error as Error).message);
+      const position = /position (\d+)/.exec(message)?.[1];
+      return /end of JSON input/.test(message) || Number(position) >= end;
+    }
+  };
+  let low = 0; // the empty prefix only ends
+  let high = text.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (onlyEnds(mid)) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
 /** The file as saved, validated. A missing file is an empty config. */
 function readStored(path: string): StoredFile {
   let text: string;
@@ -110,8 +135,8 @@ function readStored(path: string): StoredFile {
   } catch (error) {
     // V8's message can quote part of the file, which may hold a key. Keep only the position.
     const position = /position (\d+)/.exec(String((error as Error).message))?.[1];
-    const where = position ? ` at ${lineAndColumn(text, Number(position))}` : "";
-    throw new ConfigError(`The config file ${path} is not valid JSON${where}.`);
+    const offset = position ? Number(position) : badJsonOffset(text);
+    throw new ConfigError(`The config file ${path} is not valid JSON at ${lineAndColumn(text, offset)}.`);
   }
   const parsed = storedConfigSchema.safeParse(raw);
   if (!parsed.success) {

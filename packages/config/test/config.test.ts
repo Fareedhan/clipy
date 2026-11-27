@@ -279,6 +279,22 @@ describe("a malformed file", () => {
     expect(error.stack ?? "").not.toContain("sk-secret-123");
   });
 
+  // V8 gives no position for an unexpected token, and its message quotes the file.
+  it("names the position of an unquoted value, without quoting it", () => {
+    writeConfig('{\n  "model": { "preset": "openrouter", "apiKey": sk-or-123 }\n}');
+    const error = errorOf(() => loadConfig(env));
+    expect(error.message).toMatch(/not valid JSON at line 2, column 48\.$/);
+    expect(error.message).not.toContain("sk-or-123");
+    expect(error.stack ?? "").not.toContain("sk-or-123");
+  });
+
+  it("names the position of a single-quoted string", () => {
+    writeConfig("{\n  \"transcription\": { \"kind\": 'deepgram' }\n}");
+    const error = errorOf(() => loadConfig(env));
+    expect(error.message).toMatch(/not valid JSON at line 2, column 30\.$/);
+    expect(error.message).not.toContain("deepgram");
+  });
+
   it("names the bad field", () => {
     writeConfig({ model: { preset: "anthropic", apiKey: "sk-secret-123" } });
     const error = errorOf(() => loadConfig(env));
