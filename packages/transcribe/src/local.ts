@@ -148,6 +148,7 @@ function runChild(
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     child.on("message", (m: WorkerMessage) => {
+      if (settled) return;
       if (m.type === "started") current = m.index;
       else if (m.type === "result") {
         answered.add(m.index);
@@ -161,6 +162,7 @@ function runChild(
     });
     child.on("error", (err) => finish(() => reject(new Error(`the local speech engine could not start: ${err.message}`))));
     child.on("exit", () => {
+      if (settled) return;
       if (fatal) return finish(() => reject(new Error(`Local transcription failed: ${fatal}`)));
       if (current !== null && !answered.has(current)) {
         answered.add(current);
@@ -211,6 +213,7 @@ export async function transcribeLocal(
   // Parakeet loses speech in a piece that is mostly dead silence (it normalises
   // over the whole piece), so each piece is trimmed to its speech first.
   const quiet = input.noSpeech ? await input.noSpeech() : [];
+  throwIfAborted(input.signal);
   const withSpeech = plan.filter((p) => !noSpeech.has(p.index)).map((p) => trimPieceToSpeech(p, quiet));
 
   const job: Job = {
@@ -229,6 +232,7 @@ export async function transcribeLocal(
   let restarts = 0;
   while (queue.length > 0) {
     const { remaining } = await runChild(job, queue, input.signal, onAnswer);
+    throwIfAborted(input.signal);
     if (remaining.length === queue.length) restarts++;
     if (restarts > 2) {
       for (const p of remaining) answers.set(p.index, null);
