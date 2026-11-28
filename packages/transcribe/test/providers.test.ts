@@ -214,8 +214,23 @@ describe("deepgram", () => {
     );
     const r = await transcribeDeepgram(await audioInput(1), { apiKey: KEY, baseUrl: server.url, diarize: true });
     expect(r.segments).toEqual([
-      { startMs: 0, endMs: 600, text: "Hi Sam.", speaker: "0" },
-      { startMs: 650, endMs: 900, text: "Hey", speaker: "1" },
+      {
+        startMs: 0,
+        endMs: 600,
+        text: "Hi Sam.",
+        speaker: "0",
+        words: [
+          { startMs: 0, endMs: 300, text: "Hi" },
+          { startMs: 300, endMs: 600, text: "Sam." },
+        ],
+      },
+      {
+        startMs: 650,
+        endMs: 900,
+        text: "Hey",
+        speaker: "1",
+        words: [{ startMs: 650, endMs: 900, text: "Hey" }],
+      },
     ]);
   });
 
@@ -273,8 +288,51 @@ describe("deepgram", () => {
       }),
     );
     const r = await transcribeDeepgram(await audioInput(1), { apiKey: KEY, baseUrl: server.url, model: "nova-2" });
-    expect(r.segments).toEqual([{ startMs: 0, endMs: 800, text: "Hi you." }]);
+    expect(r.segments).toEqual([
+      {
+        startMs: 0,
+        endMs: 800,
+        text: "Hi you.",
+        words: [
+          { startMs: 0, endMs: 400, text: "Hi" },
+          { startMs: 400, endMs: 800, text: "you." },
+        ],
+      },
+    ]);
     expect(r.engine).toBe("deepgram:nova-2");
+  });
+
+  it("keeps the per-word times that come with each utterance", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, {
+        results: {
+          channels: [{ detected_language: "en", alternatives: [{ transcript: "x" }] }],
+          utterances: [
+            {
+              start: 0.25,
+              end: 1.5,
+              transcript: "Hello there.",
+              words: [
+                { word: "hello", punctuated_word: "Hello", start: 0.25, end: 0.9 },
+                { word: "there", punctuated_word: "there.", start: 1.0, end: 1.5 },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    const r = await transcribeDeepgram(await audioInput(2), { apiKey: KEY, baseUrl: server.url });
+    expect(r.segments).toEqual([
+      {
+        startMs: 250,
+        endMs: 1500,
+        text: "Hello there.",
+        words: [
+          { startMs: 250, endMs: 900, text: "Hello" },
+          { startMs: 1000, endMs: 1500, text: "there." },
+        ],
+      },
+    ]);
   });
 
   it("reports HTTP errors safely", async () => {
@@ -351,8 +409,16 @@ describe("assemblyai", () => {
     const input = await audioInput(6);
     const r = await transcribeAssemblyAI(input, { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 });
     expect(r.segments).toEqual([
-      { startMs: 100, endMs: 3500, text: "One two." },
-      { startMs: 5000, endMs: 5400, text: "Three" },
+      {
+        startMs: 100,
+        endMs: 3500,
+        text: "One two.",
+        words: [
+          { startMs: 100, endMs: 400, text: "One" },
+          { startMs: 400, endMs: 3500, text: "two." },
+        ],
+      },
+      { startMs: 5000, endMs: 5400, text: "Three", words: [{ startMs: 5000, endMs: 5400, text: "Three" }] },
     ]);
     expect(r.language).toBe("en_us");
     expect(r.engine).toBe("assemblyai");
@@ -415,8 +481,43 @@ describe("assemblyai", () => {
     });
     const r = await transcribeAssemblyAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url, diarize: true }, { pollIntervalMs: 5 });
     expect(r.segments).toEqual([
-      { startMs: 0, endMs: 200, text: "One", speaker: "A" },
-      { startMs: 200, endMs: 400, text: "two", speaker: "B" },
+      { startMs: 0, endMs: 200, text: "One", speaker: "A", words: [{ startMs: 0, endMs: 200, text: "One" }] },
+      { startMs: 200, endMs: 400, text: "two", speaker: "B", words: [{ startMs: 200, endMs: 400, text: "two" }] },
+    ]);
+  });
+
+  it("keeps the per-word times that come with each utterance", async () => {
+    server = await fakeServer((req, res) => {
+      if (req.url === "/v2/upload") return json(res, { upload_url: "u" });
+      if (req.method === "POST")
+        return json(res, {
+          id: "t-words-utt",
+          status: "completed",
+          utterances: [
+            {
+              text: "Hi there.",
+              start: 0,
+              end: 900,
+              words: [
+                { text: "Hi", start: 0, end: 300 },
+                { text: "there.", start: 300, end: 900 },
+              ],
+            },
+          ],
+        });
+      json(res, {}, 404);
+    });
+    const r = await transcribeAssemblyAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 });
+    expect(r.segments).toEqual([
+      {
+        startMs: 0,
+        endMs: 900,
+        text: "Hi there.",
+        words: [
+          { startMs: 0, endMs: 300, text: "Hi" },
+          { startMs: 300, endMs: 900, text: "there." },
+        ],
+      },
     ]);
   });
 
@@ -469,8 +570,16 @@ describe("elevenlabs", () => {
     );
     const r = await transcribeElevenLabs(await audioInput(6), { apiKey: KEY, baseUrl: server.url });
     expect(r.segments).toEqual([
-      { startMs: 100, endMs: 3200, text: "Good morning." },
-      { startMs: 5000, endMs: 5500, text: "Again" },
+      {
+        startMs: 100,
+        endMs: 3200,
+        text: "Good morning.",
+        words: [
+          { startMs: 100, endMs: 400, text: "Good" },
+          { startMs: 450, endMs: 3200, text: "morning." },
+        ],
+      },
+      { startMs: 5000, endMs: 5500, text: "Again", words: [{ startMs: 5000, endMs: 5500, text: "Again" }] },
     ]);
     expect(r.language).toBe("eng");
     expect(r.engine).toBe("elevenlabs:scribe_v2");
@@ -1047,8 +1156,16 @@ describe("revai", () => {
     const input = await audioInput(6);
     const r = await transcribeRevAI(input, { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 });
     expect(r.segments).toEqual([
-      { startMs: 100, endMs: 3500, text: "One two." },
-      { startMs: 5000, endMs: 5400, text: "Three" },
+      {
+        startMs: 100,
+        endMs: 3500,
+        text: "One two.",
+        words: [
+          { startMs: 100, endMs: 400, text: "One" },
+          { startMs: 400, endMs: 3500, text: "two." },
+        ],
+      },
+      { startMs: 5000, endMs: 5400, text: "Three", words: [{ startMs: 5000, endMs: 5400, text: "Three" }] },
     ]);
     expect(r.language).toBe("en");
     expect(r.engine).toBe("revai");
@@ -1079,7 +1196,7 @@ describe("revai", () => {
     const r = await transcribeRevAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url, model: "machine" }, { pollIntervalMs: 5 });
     const form = await formData(server.requests[0]);
     expect(JSON.parse(String(form.get("options")))).toEqual({ transcriber: "machine" });
-    expect(r.segments).toEqual([{ startMs: 0, endMs: 900, text: "Hi." }]);
+    expect(r.segments).toEqual([{ startMs: 0, endMs: 900, text: "Hi.", words: [{ startMs: 0, endMs: 900, text: "Hi." }] }]);
     expect(r.engine).toBe("revai:machine");
   });
 

@@ -15,7 +15,19 @@ const Job = z
     status: z.string(),
     language_code: z.string().nullish(),
     words: z.array(z.object({ text: z.string(), start: z.number(), end: z.number(), speaker: SpeakerId }).passthrough()).nullish(),
-    utterances: z.array(z.object({ text: z.string(), start: z.number(), end: z.number(), speaker: SpeakerId }).passthrough()).nullish(),
+    utterances: z
+      .array(
+        z
+          .object({
+            text: z.string(),
+            start: z.number(),
+            end: z.number(),
+            speaker: SpeakerId,
+            words: z.array(z.object({ text: z.string(), start: z.number(), end: z.number() }).passthrough()).nullish(),
+          })
+          .passthrough(),
+      )
+      .nullish(),
   })
   .passthrough();
 
@@ -97,7 +109,13 @@ export async function transcribeAssemblyAI(
   // Times are milliseconds.
   const segments =
     job.utterances && job.utterances.length > 0
-      ? job.utterances.map((u) => ({ start: u.start / 1000, end: u.end / 1000, text: u.text, ...speakerField(u.speaker, config.diarize) }))
+      ? job.utterances.map((u) => ({
+          start: u.start / 1000,
+          end: u.end / 1000,
+          text: u.text,
+          ...speakerField(u.speaker, config.diarize),
+          ...(u.words ? { words: u.words.map((w) => ({ start: w.start / 1000, end: w.end / 1000, text: w.text })) } : {}),
+        }))
       : groupWordsIntoSegments(
           (job.words ?? []).map((w) => ({ start: w.start / 1000, end: w.end / 1000, text: w.text, ...speakerField(w.speaker, config.diarize) })),
         );

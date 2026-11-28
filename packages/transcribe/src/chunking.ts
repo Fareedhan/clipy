@@ -10,7 +10,7 @@
  * always returns a plan whose pieces fit the engine's hard limit, cutting
  * mid-audio when a stretch has no silence at all.
  */
-import type { TranscriptSegment } from "./types.js";
+import type { TranscriptSegment, TranscriptWord } from "./types.js";
 
 export interface SilenceSpan {
   startSec: number;
@@ -162,6 +162,8 @@ export interface RelativeSegment {
   end: number;
   text: string;
   speaker?: string;
+  /** Per-word times (seconds, on the same clock as `start`/`end`), when the engine reports them. */
+  words?: TimedWord[];
 }
 
 export interface PieceResult {
@@ -180,7 +182,7 @@ export interface PieceResult {
  * a segment that lies wholly outside that audio is dropped.
  */
 export function mergePieces(pieces: PieceResult[]): TranscriptSegment[] {
-  const kept: Array<{ start: number; end: number; text: string; speaker?: string }> = [];
+  const kept: Array<{ start: number; end: number; text: string; speaker?: string; words?: TimedWord[] }> = [];
   for (const { plan, segments } of pieces) {
     const audioStart = Math.max(0, plan.extractStartSec);
     const audioEnd = plan.extractStartSec + plan.extractDurSec;
@@ -194,7 +196,18 @@ export function mergePieces(pieces: PieceResult[]): TranscriptSegment[] {
       const centre = (start + end) / 2;
       if (centre < plan.keepStartSec || centre >= plan.keepEndSec) continue;
       const text = s.text.trim();
-      if (text) kept.push({ start, end, text, ...(s.speaker !== undefined ? { speaker: s.speaker } : {}) });
+      if (!text) continue;
+      // Shift words onto the recording's timeline exactly like the segment, and clamp them to the piece's audio.
+      const words = s.words
+        ?.map((w) => ({ start: clamp(w.start + plan.extractStartSec), end: clamp(Math.max(w.end, w.start) + plan.extractStartSec), text: w.text.trim() }))
+        .filter((w) => w.text);
+      kept.push({
+        start,
+        end,
+        text,
+        ...(s.speaker !== undefined ? { speaker: s.speaker } : {}),
+        ...(words && words.length > 0 ? { words } : {}),
+      });
     }
   }
   kept.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -204,7 +217,27 @@ export function mergePieces(pieces: PieceResult[]): TranscriptSegment[] {
     let startMs = Math.round(s.start * 1000);
     if (prev && startMs < prev.endMs) startMs = prev.endMs;
     const endMs = Math.max(Math.round(s.end * 1000), startMs);
-    out.push({ startMs, endMs, text: s.text, ...(s.speaker !== undefined ? { speaker: s.speaker } : {}) });
+    const segment: TranscriptSegment = { startMs, endMs, text: s.text, ...(s.speaker !== undefined ? { speaker: s.speaker } : {}) };
+    if (s.words) {
+      const words = wordsOnTimeline(s.words, startMs, endMs);
+      if (words.length > 0) segment.words = words;
+    }
+    out.push(segment);
+  }
+  return out;
+}
+
+/** A segment's words in ms, kept in order and inside the segment's [startMs, endMs]. */
+function wordsOnTimeline(words: TimedWord[], startMs: number, endMs: number): TranscriptWord[] {
+  const out: TranscriptWord[] = [];
+  let from = startMs;
+  for (const w of words) {
+    const text = w.text.trim();
+    if (!text) continue;
+    const wordStart = Math.min(Math.max(Math.round(w.start * 1000), from), endMs);
+    const wordEnd = Math.min(Math.max(Math.round(w.end * 1000), wordStart), endMs);
+    out.push({ startMs: wordStart, endMs: wordEnd, text });
+    from = wordStart;
   }
   return out;
 }
@@ -303,9 +336,9 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner = " "): Relati
   let curSpeaker: string | undefined;
   const flush = () => {
     if (cur.length === 0) return;
-    const text = cur
-      .map((w) => w.text.trim())
-      .filter(Boolean)
+    const words = cur.map((w) => ({ start: w.start, end: Math.max(w.end, w.start), text: w.text.trim() })).filter((w) => w.text);
+    const text = words
+      .map((w) => w.text)
       .join(joiner)
       .replace(/\s+([,.!?;:])/g, "$1")
       .trim();
@@ -315,6 +348,7 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner = " "): Relati
         end: Math.max(cur[cur.length - 1].end, cur[0].start),
         text,
         ...(curSpeaker !== undefined ? { speaker: curSpeaker } : {}),
+        words,
       });
     }
     cur = [];

@@ -292,6 +292,37 @@ describe("mergePieces", () => {
     ]);
     expect(merged).toEqual([{ startMs: 2000, endMs: 3000, text: "inside" }]);
   });
+
+  it("shifts and clamps a piece's words like its segment", () => {
+    const plan: ChunkPlan = { index: 1, extractStartSec: 100, extractDurSec: 10, keepStartSec: 100, keepEndSec: 110, hardCut: false };
+    const merged = mergePieces([
+      {
+        plan,
+        segments: [
+          {
+            start: 2,
+            end: 5,
+            text: "hello world",
+            words: [
+              { start: 2, end: 3, text: "hello" },
+              { start: 3, end: 5, text: "world" },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(merged).toEqual([
+      {
+        startMs: 102000,
+        endMs: 105000,
+        text: "hello world",
+        words: [
+          { startMs: 102000, endMs: 103000, text: "hello" },
+          { startMs: 103000, endMs: 105000, text: "world" },
+        ],
+      },
+    ]);
+  });
 });
 
 describe("toTimeline", () => {
@@ -394,9 +425,34 @@ describe("grouping", () => {
       { start: 6.5, end: 7, text: "pause" },
     ];
     expect(groupWordsIntoSegments(words)).toEqual([
-      { start: 0, end: 3.2, text: "This is first." },
-      { start: 3.3, end: 4, text: "Then more" },
-      { start: 6, end: 7, text: "after pause" },
+      {
+        start: 0,
+        end: 3.2,
+        text: "This is first.",
+        words: [
+          { start: 0, end: 0.5, text: "This" },
+          { start: 0.5, end: 1, text: "is" },
+          { start: 1, end: 3.2, text: "first." },
+        ],
+      },
+      {
+        start: 3.3,
+        end: 4,
+        text: "Then more",
+        words: [
+          { start: 3.3, end: 3.6, text: "Then" },
+          { start: 3.6, end: 4, text: "more" },
+        ],
+      },
+      {
+        start: 6,
+        end: 7,
+        text: "after pause",
+        words: [
+          { start: 6, end: 6.5, text: "after" },
+          { start: 6.5, end: 7, text: "pause" },
+        ],
+      },
     ]);
   });
 
@@ -408,8 +464,26 @@ describe("grouping", () => {
       { start: 1.25, end: 1.6, text: "Alex.", speaker: "B" },
     ];
     expect(groupWordsIntoSegments(words)).toEqual([
-      { start: 0, end: 0.8, text: "Hello team.", speaker: "A" },
-      { start: 0.85, end: 1.6, text: "Hi Alex.", speaker: "B" },
+      {
+        start: 0,
+        end: 0.8,
+        text: "Hello team.",
+        speaker: "A",
+        words: [
+          { start: 0, end: 0.4, text: "Hello" },
+          { start: 0.45, end: 0.8, text: "team." },
+        ],
+      },
+      {
+        start: 0.85,
+        end: 1.6,
+        text: "Hi Alex.",
+        speaker: "B",
+        words: [
+          { start: 0.85, end: 1.2, text: "Hi" },
+          { start: 1.25, end: 1.6, text: "Alex." },
+        ],
+      },
     ]);
   });
 
