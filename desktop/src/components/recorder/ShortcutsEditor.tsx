@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslations } from "use-intl";
 import {
+  cancelTalkKeyCapture,
+  captureTalkKey,
   getRecorderShortcuts,
+  getTalkSettings,
   setRecorderShortcut,
+  setTalkSettings,
+  TALK_KEY_CHANGED,
   type RecorderShortcutAction,
   type RecorderShortcutDto,
+  type TalkKey,
+  type TalkSettingsDto,
 } from "../../lib/bridge";
 import { formatHotkey, hotkeyKeycaps as keycaps } from "../../lib/hotkey";
 import { Icon } from "./ui";
@@ -19,6 +26,15 @@ const ROWS: RecorderShortcutAction[] = [
   "camera",
   "clipboard_history",
 ];
+
+const NAMED_TALK_KEYS = ["option", "right_option", "control", "fn", "right_shift"] as const;
+type NamedTalkKey = (typeof NAMED_TALK_KEYS)[number];
+
+/** Keycaps for a talk key: one key, held or pressed twice. Names from `talk.keys`. */
+function talkKeycaps(key: TalkKey, name: (key: NamedTalkKey) => string): string[] {
+  if (key === "off") return [];
+  return [(NAMED_TALK_KEYS as readonly string[]).includes(key) ? name(key as NamedTalkKey) : key.toUpperCase()];
+}
 
 function hotkeyFromEvent(e: KeyboardEvent): string | null {
   if (["Meta", "Control", "Alt", "Shift"].includes(e.key)) return null;
@@ -50,7 +66,8 @@ export function ShortcutsEditor({
 }) {
   const t = useTranslations("desktop.shortcuts");
   const [rows, setRows] = useState<RecorderShortcutDto[]>([]);
-  const [listening, setListening] = useState<RecorderShortcutAction | "stop" | null>(null);
+  const [listening, setListening] = useState<RecorderShortcutAction | "stop" | "talk" | null>(null);
+  const [talk, setTalk] = useState<TalkSettingsDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -63,6 +80,54 @@ export function ShortcutsEditor({
       .catch((err) => setError(String(err)));
   }, [onChange]);
   useEffect(refresh, [refresh]);
+
+  const refreshTalk = useCallback(() => {
+    getTalkSettings()
+      .then(setTalk)
+      .catch(() => setTalk(null));
+  }, []);
+  useEffect(refreshTalk, [refreshTalk]);
+
+  const talkChanged = useCallback(() => {
+    refreshTalk();
+    window.dispatchEvent(new Event(TALK_KEY_CHANGED));
+  }, [refreshTalk]);
+
+  // The talk key is read by the app itself, so Fn and left or right
+  // modifiers can be told apart; the page only shows that it is listening.
+  const recordTalkKey = useCallback(async () => {
+    setError(null);
+    setListening("talk");
+    try {
+      await captureTalkKey();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      // A newer field may have taken over; leave it listening.
+      setListening((current) => (current === "talk" ? null : current));
+      talkChanged();
+    }
+  }, [talkChanged]);
+
+  // Leaving the Talk field (another field, another tab, closing Settings)
+  // stops the native capture, so a later key press elsewhere is not saved.
+  useEffect(() => {
+    if (listening !== "talk") return;
+    return () => {
+      void cancelTalkKeyCapture();
+    };
+  }, [listening]);
+
+  const clearTalkKey = useCallback(async () => {
+    setError(null);
+    try {
+      await setTalkSettings({ key: "off" });
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      talkChanged();
+    }
+  }, [talkChanged]);
 
   const commit = useCallback(
     async (target: RecorderShortcutAction | "stop", hotkey: string) => {
@@ -87,7 +152,7 @@ export function ShortcutsEditor({
   );
 
   useEffect(() => {
-    if (!listening) return;
+    if (!listening || listening === "talk") return;
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -105,6 +170,65 @@ export function ShortcutsEditor({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [listening, commit]);
+
+  const keyField = ({
+    active,
+    caps,
+    label,
+    onClick,
+    onClear,
+    pressText,
+  }: {
+    active: boolean;
+    caps: string[];
+    label: string;
+    onClick: () => void;
+    onClear?: () => void;
+    pressText: string;
+  }) => (
+    <div
+      className={`flex h-11 w-full items-center gap-2 rounded-xl border bg-surface px-2.5 transition-colors ${
+        active ? "border-flash-500 ring-2 ring-flash-500/25" : "border-subtle"
+      }`}
+    >
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onClick}
+        aria-label={label}
+        className="flex h-full min-w-0 flex-1 items-center text-left"
+      >
+        {active ? (
+          <span className="text-[12px] text-ink-secondary">{pressText}</span>
+        ) : caps.length === 0 ? (
+          <span className="text-[12px] text-ink-secondary">{t("clickToSet")}</span>
+        ) : (
+          <span className="flex items-center gap-1">
+            {caps.map((cap, i) => (
+              <kbd
+                key={`${cap}-${i}`}
+                className="inline-flex h-7 min-w-[26px] items-center justify-center whitespace-nowrap rounded-md border border-strong bg-row px-1.5 font-sans text-[12px] font-semibold text-ink-text"
+              >
+                {cap}
+              </kbd>
+            ))}
+          </span>
+        )}
+      </button>
+      {onClear && caps.length > 0 && !active && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onClear}
+          aria-label={t("clearLabel")}
+          title={t("clear")}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink-text text-canvas hover:bg-ink-text/80"
+        >
+          <Icon name="close" size={12} />
+        </button>
+      )}
+    </div>
+  );
 
   const field = (target: RecorderShortcutAction | "stop", hotkey: string, clearable: boolean) => {
     const active = listening === target;
@@ -163,6 +287,24 @@ export function ShortcutsEditor({
       <Row label={t("startStop")} hint={t("worksAnywhere")}>
         {field("stop", stopHotkey, false)}
       </Row>
+      {talk?.supported && (
+        <Row label={t("talk.label")} hint={t("talk.hint")}>
+          {keyField({
+            active: listening === "talk",
+            caps: talkKeycaps(talk.key, (key) => t(`talk.keys.${key}`)),
+            label:
+              talk.key === "off"
+                ? t("fieldLabel", { name: t("talk.label") })
+                : t("fieldLabelSet", {
+                    name: t("talk.label"),
+                    hotkey: talkKeycaps(talk.key, (key) => t(`talk.keys.${key}`)).join(" "),
+                  }),
+            onClick: () => (listening === "talk" ? void cancelTalkKeyCapture() : void recordTalkKey()),
+            onClear: () => void clearTalkKey(),
+            pressText: t("talk.press"),
+          })}
+        </Row>
+      )}
       {ROWS.map((action) => {
         const current = rows.find((r) => r.action === action);
         return (
