@@ -996,7 +996,6 @@ fn process<R: Runtime>(
     handle: &tauri::async_runtime::RuntimeHandle,
 ) -> Result<()> {
     native(json!({"op":"background"}))?;
-    let video = dir.join("recording.mp4");
     std::fs::create_dir_all(dir.join("audio"))?;
     std::fs::create_dir_all(dir.join("frames"))?;
     let transcript_path = dir.join("transcript.json");
@@ -1006,6 +1005,8 @@ fn process<R: Runtime>(
         Transcript::default()
     };
     status(app, dir, "transcribing", &edition::transcribing_message(app))?;
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let video = dir.join("recording.mp4");
     #[cfg(target_os = "windows")]
     local_edition_transcribe(app, dir, cancel, handle, &video, &mut transcript, &transcript_path)?;
     #[cfg(target_os = "macos")]
