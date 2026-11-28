@@ -410,6 +410,26 @@ describe("Control chords when the edges are thinned", () => {
     expect(boundInteractions(events, 5)).toEqual(events.slice(2));
   });
 
+  it("drops a later plain press as a whole pair after an auto-repeated chord", () => {
+    // Auto-repeat presses the chord key again with no release between, so
+    // only one release follows two presses.
+    const events: Event[] = [
+      { kind: "key_down", time_ms: 0, key_code: CONTROL },
+      { kind: "key_down", time_ms: 1, key_code: 40 }, // "k": a chord
+      { kind: "key_down", time_ms: 2, key_code: 40 }, // the same key, repeating
+      { kind: "key_up", time_ms: 3, key_code: 40 },
+      { kind: "key_up", time_ms: 4, key_code: CONTROL },
+      { kind: "key_down", time_ms: 5, key_code: 40 }, // a plain press, later
+      { kind: "key_up", time_ms: 6, key_code: 40 },
+    ];
+    // The plain pair goes or stays together at every budget; its release must
+    // never be mistaken for the repeated chord's.
+    for (const limit of [5, 6, 7]) {
+      const bounded = boundInteractions(events, limit);
+      expect(bounded.includes(events[5])).toBe(bounded.includes(events[6]));
+    }
+  });
+
   // A seeded mix of clicks, plain key presses, pointer moves and Control holds
   // with one to three chords, sometimes with Shift pressed too (a modifier,
   // so not a chord) and sometimes with the last chord released after Control.

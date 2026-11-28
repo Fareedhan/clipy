@@ -114,7 +114,12 @@ function thinEdges<T>(events: readonly T[], edges: number[], budget: number): nu
     } else if (e.kind === "key_down" && held > 0 && typeof code === "number" && !isModifierKeycode(code)) {
       kept.push(i);
       if (!openKeys.has(code)) openKeys.set(code, []);
-      openKeys.get(code)!.push(CHORD);
+      // A key has one outstanding press at a time: auto-repeat presses it
+      // again without a release, and only one release follows. A second
+      // entry would outlive that release and be shifted by a later press's
+      // release instead, keeping that release while its press can be dropped.
+      const pending = openKeys.get(code)!;
+      if (pending.length === 0) pending.push(CHORD);
     } else if (e.kind === "key_down" || e.kind === "down") {
       const open = e.kind === "key_down" ? openKeys : openButtons;
       const id = e.kind === "key_down" ? code : e.button;
