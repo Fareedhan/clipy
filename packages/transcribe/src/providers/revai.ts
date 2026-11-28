@@ -147,7 +147,7 @@ export async function transcribeRevAI(
   const words = extractWords(transcript.data.monologues);
   input.onProgress?.(1);
   return {
-    segments: toTimeline(groupWordsIntoSegments(words)),
+    segments: toTimeline(groupWordsIntoSegments(words), input.info.durationSec),
     language: job.language || undefined,
     engine: `revai${model ? `:${model}` : ""}`,
     gaps: [],
