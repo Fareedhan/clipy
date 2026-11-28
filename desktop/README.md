@@ -22,13 +22,14 @@ You need Rust 1.88 or newer, Node.js 20.19 or newer and pnpm. On macOS, Xcode or
 the Command Line Tools (macOS 12.3 or newer to run the app). On Windows, use
 Visual Studio Build Tools 2022 with the **Desktop development with C++**
 workload and a Windows 10 or 11 SDK. You also need LLVM 18 and FFmpeg 7 shared
-libraries; the reproducible setup is below.
+libraries; the reproducible setup is below. Linux compiles but
+does not record yet (see [Linux](#linux)).
 
 ```bash
 cd desktop
 pnpm install --frozen-lockfile
 pnpm tauri:icon       # once: generates the app icons from src-tauri/app-icon.svg
-pnpm setup:native-deps  # macOS, once: downloads the FFmpeg framework
+pnpm setup:native-deps  # once: macOS downloads the FFmpeg framework, Linux links the system FFmpeg
 pnpm tauri:dev        # run it
 pnpm tauri:build      # build the app bundle or installer
 ```
@@ -74,6 +75,27 @@ The recorder encodes through FFmpeg 7.
   and copies the DLLs beside the installed app. If bindgen still reports that
   it cannot find `libclang.dll`, open a new terminal or set
   `LIBCLANG_PATH=C:\Program Files\LLVM\bin`.
+- Linux: the distribution's FFmpeg development files (FFmpeg 6.1 on Ubuntu
+  24.04 is enough to compile). `pnpm setup:native-deps` links them into
+  `src-tauri/target/native-deps/`.
+
+### Linux
+
+Clipy Local compiles on Linux, and CI checks it on Ubuntu 24.04, but it does
+not record there yet: starting a recording says so. On Ubuntu 24.04, install
+Tauri's prerequisites, ALSA and FFmpeg's development files:
+
+```bash
+sudo apt-get install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+  libayatana-appindicator3-dev librsvg2-dev libasound2-dev \
+  libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev \
+  libavutil-dev libswresample-dev libswscale-dev
+pnpm setup:native-deps
+(cd src-tauri && cargo check --locked)
+```
+
+You also need a C toolchain, `pkg-config` and `clang` (for bindgen), which
+`build-essential`, `pkg-config` and `clang` provide.
 
 ### macOS permissions
 
