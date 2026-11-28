@@ -629,6 +629,7 @@ export interface LocalRecordingProgressDto {
    * Optional so an absent value reads as "not copied" rather than claiming
    * a paste that is not there. */
   arec_copied?: boolean;
+  title?: string | null;
 }
 
 export function onLocalRecordingProgress(
@@ -1738,6 +1739,7 @@ export interface LocalRecordingDto {
   recordedAtMs: number;
   stage: string;
   message: string;
+  title?: string | null;
   segments: LocalTranscriptSegmentDto[];
   frames: LocalFrameDto[];
   clickCount: number;
@@ -1745,6 +1747,10 @@ export interface LocalRecordingDto {
 
 export function readLocalRecording(id: string): Promise<LocalRecordingDto> {
   return invoke<LocalRecordingDto>("read_local_recording", { id });
+}
+
+export function renameLocalRecording(id: string, title: string): Promise<string | null> {
+  return invoke<string | null>("rename_local_recording", { id, title });
 }
 
 export function showLocalViewer(id: string): Promise<void> {

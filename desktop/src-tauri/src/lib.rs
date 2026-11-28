@@ -312,6 +312,7 @@ pub fn run() {
             local::viewer::reveal_local_recording_file,
             local::delete_local_recording,
             local::set_local_recording_kept,
+            local::rename_local_recording,
             local::settings::get_local_settings,
             local::settings::save_local_settings,
             local::settings::local_model_status,

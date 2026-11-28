@@ -119,8 +119,8 @@ pub struct Status {
     pub message: String,
     pub directory: PathBuf,
     pub arec_path: Option<PathBuf>,
-    // Listing recomputes these three from disk; the persisted copy in
-    // status.json is a checkpoint, never the authority.
+    // Listing recomputes these from disk; the persisted copy in status.json is
+    // a checkpoint, never the authority.
     #[serde(default)]
     pub bytes: u64,
     #[serde(default)]
@@ -132,6 +132,8 @@ pub struct Status {
     /// tell the user to paste something that is not there.
     #[serde(default)]
     pub arec_copied: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// Moments whose screenshot would not decode, one AREC capture-gap line each.
@@ -480,6 +482,7 @@ fn write_status<R: Runtime>(
         kept: dir.join("keep").exists(),
         expires_at_ms: None,
         arec_copied,
+        title: normalized_title(dir),
     };
     write_json(&dir.join("status.json"), &status)?;
     if let Err(err) = app.emit(crate::types::EVENT_LOCAL_RECORDING_PROGRESS, &status) {
@@ -882,6 +885,60 @@ fn read_agent_details(dir: &Path) -> AgentDetails {
 /// One line of Markdown: no line breaks, runs of whitespace collapsed.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn normalize_title(text: &str) -> Option<String> {
+    let clean = one_line(text);
+    (!clean.is_empty()).then_some(clean)
+}
+
+pub(crate) fn normalized_title(dir: &Path) -> Option<String> {
+    read_agent_details(dir)
+        .title
+        .as_deref()
+        .and_then(normalize_title)
+}
+
+fn arec_heading(title: Option<&str>) -> &str {
+    title.unwrap_or("Local recording")
+}
+
+/// Replaces the document's top-level `# <title>` heading in place, skipping
+/// the leading `<!-- ... -->` identity comment so nothing else in the AREC
+/// (including `##` sections and quoted lines) is touched.
+fn rewrite_arec_heading(doc: &str, heading: &str) -> Option<String> {
+    let mut out = String::with_capacity(doc.len() + heading.len());
+    let mut in_comment = false;
+    let mut replaced = false;
+    for chunk in doc.split_inclusive('\n') {
+        let eol = if chunk.ends_with("\r\n") {
+            "\r\n"
+        } else if chunk.ends_with('\n') {
+            "\n"
+        } else {
+            ""
+        };
+        let line = &chunk[..chunk.len() - eol.len()];
+        if !replaced {
+            if !in_comment && line.trim_start().starts_with("<!--") {
+                if !line.contains("-->") {
+                    in_comment = true;
+                }
+            } else if in_comment {
+                if line.contains("-->") {
+                    in_comment = false;
+                }
+            } else if line.starts_with("# ") {
+                out.push_str("# ");
+                out.push_str(heading);
+                out.push_str(eol);
+                replaced = true;
+                continue;
+            }
+        }
+        out.push_str(chunk);
+    }
+    replaced.then_some(out)
 }
 
 /// The take's last written status, if any.
@@ -1883,12 +1940,8 @@ fn write_arec(
     };
     let boundary = evidence_boundary(dir);
     let details = read_agent_details(dir);
-    let heading = details
-        .title
-        .as_deref()
-        .map(one_line)
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| "Local recording".to_string());
+    let clean_title = details.title.as_deref().and_then(normalize_title);
+    let heading = arec_heading(clean_title.as_deref());
     let description = details
         .description
         .as_deref()
@@ -2068,6 +2121,7 @@ fn scan_local_recordings(
         row.kept = dir.join("keep").exists();
         row.expires_at_ms =
             (!row.kept).then(|| row.updated_at_ms.saturating_add(LOCAL_RETENTION_MS));
+        row.title = normalized_title(&dir);
         // Never expire while a recording is processing: the busy folder is not
         // identifiable from here, and a wrong guess deletes live evidence.
         if !busy && row.expires_at_ms.is_some_and(|at| at <= now_ms) {
@@ -2159,6 +2213,56 @@ pub fn set_local_recording_kept(app: AppHandle, id: String, kept: bool) -> Resul
             _ => Ok(()),
         }
     }
+}
+
+fn is_recording_processing<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> bool {
+    let state = app.state::<LocalState>();
+    if !state.busy.load(Ordering::SeqCst) {
+        return false;
+    }
+    let active_dir = state
+        .cancel
+        .lock()
+        .as_ref()
+        .and_then(|(_, cancel_path)| cancel_path.parent().map(Path::to_path_buf));
+    active_dir.as_deref().is_none_or(|active| active == dir)
+        || read_status(dir).is_some_and(|s| !matches!(s.stage.as_str(), "ready" | "failed"))
+}
+
+fn rename_in_dir(dir: &Path, processing: bool, title: &str) -> Result<Option<String>> {
+    if !dir.is_dir() {
+        bail!("That recording is no longer on this {DEVICE}");
+    }
+    if processing {
+        bail!("Wait for this local recording to finish processing");
+    }
+    let normalized = normalize_title(title);
+    let mut details = read_agent_details(dir);
+    details.title = normalized.clone();
+    save_agent_details(dir, &details)?;
+    let arec_path = dir.join("recording.arec");
+    if let Ok(doc) = std::fs::read_to_string(&arec_path) {
+        let heading = arec_heading(normalized.as_deref());
+        if let Some(updated) = rewrite_arec_heading(&doc, heading) {
+            if updated != doc {
+                let temp = dir.join("recording.arec.tmp");
+                std::fs::write(&temp, updated)?;
+                std::fs::rename(temp, &arec_path)?;
+            }
+        }
+    }
+    Ok(normalized)
+}
+
+#[tauri::command]
+pub fn rename_local_recording(
+    app: AppHandle,
+    id: String,
+    title: String,
+) -> Result<Option<String>, String> {
+    let dir = directory(&app, &id).map_err(|e| e.to_string())?;
+    let processing = is_recording_processing(&app, &dir);
+    rename_in_dir(&dir, processing, &title).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -2788,6 +2892,119 @@ mod tests {
     }
 
     #[test]
+    fn rename_stores_normalized_title_and_rewrites_arec_heading() {
+        let root = tempfile::tempdir().unwrap();
+        let id = "88888888-8888-4888-8888-888888888888";
+        let dir = ready_recording(root.path(), id, 1000);
+        save_agent_details(
+            &dir,
+            &AgentDetails {
+                title: None,
+                description: Some("Existing description".into()),
+            },
+        )
+        .unwrap();
+        write_arec(
+            &dir,
+            &json!({"recording_id": id, "duration_ms": 1000}),
+            &Transcript {
+                through_ms: 1000,
+                segments: vec![json!({"startMs": 0, "endMs": 500, "text": "# quoted line"})],
+                gaps: Vec::new(),
+            },
+            &Value::Null,
+            &[],
+            "Complete",
+        )
+        .unwrap();
+
+        let saved = rename_in_dir(&dir, false, "  Checkout\n  bug   #42  ").unwrap();
+        assert_eq!(saved.as_deref(), Some("Checkout bug #42"));
+
+        let details = read_agent_details(&dir);
+        assert_eq!(details.title.as_deref(), Some("Checkout bug #42"));
+        assert_eq!(details.description.as_deref(), Some("Existing description"));
+
+        let doc = std::fs::read_to_string(dir.join("recording.arec")).unwrap();
+        assert!(doc.contains("-->\n\n# Checkout bug #42\n"));
+        assert!(!doc.contains("\n# Local recording\n"));
+        assert!(doc.contains("## Metadata\n"));
+        assert!(doc.contains("> 0–500 ms: # quoted line"));
+
+        let rows = scan_local_recordings(root.path(), false, 2000, &|_| Ok(())).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title.as_deref(), Some("Checkout bug #42"));
+    }
+
+    #[test]
+    fn rename_with_empty_title_clears_it_and_restores_default_heading() {
+        let root = tempfile::tempdir().unwrap();
+        let id = "99999999-9999-4999-8999-999999999999";
+        let dir = ready_recording(root.path(), id, 1000);
+        save_agent_details(
+            &dir,
+            &AgentDetails {
+                title: Some("Old title".into()),
+                description: Some("Keep description".into()),
+            },
+        )
+        .unwrap();
+        write_arec(
+            &dir,
+            &json!({"recording_id": id, "duration_ms": 1000}),
+            &Transcript::default(),
+            &Value::Null,
+            &[],
+            "Complete",
+        )
+        .unwrap();
+
+        let cleared = rename_in_dir(&dir, false, "  \n\t  ").unwrap();
+        assert_eq!(cleared, None);
+
+        let details = read_agent_details(&dir);
+        assert_eq!(details.title, None);
+        assert_eq!(details.description.as_deref(), Some("Keep description"));
+
+        let doc = std::fs::read_to_string(dir.join("recording.arec")).unwrap();
+        assert!(doc.contains("-->\n\n# Local recording\n"));
+        assert!(!doc.contains("Old title"));
+
+        let rows = scan_local_recordings(root.path(), false, 2000, &|_| Ok(())).unwrap();
+        assert_eq!(rows[0].title, None);
+    }
+
+    #[test]
+    fn rename_refuses_while_processing_and_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        save_agent_details(
+            dir.path(),
+            &AgentDetails {
+                title: Some("Original".into()),
+                description: None,
+            },
+        )
+        .unwrap();
+        write_arec(
+            dir.path(),
+            &json!({"recording_id": "busy", "duration_ms": 1000}),
+            &Transcript::default(),
+            &Value::Null,
+            &[],
+            "Preparing",
+        )
+        .unwrap();
+
+        assert!(rename_in_dir(dir.path(), true, "Changed").is_err());
+        assert_eq!(read_agent_details(dir.path()).title.as_deref(), Some("Original"));
+        let doc = std::fs::read_to_string(dir.path().join("recording.arec")).unwrap();
+        assert!(doc.contains("-->\n\n# Original\n"));
+
+        let missing = dir.path().join("does-not-exist");
+        assert!(rename_in_dir(&missing, false, "Anything").is_err());
+    }
+
+    #[test]
     fn document_names_the_evidence_and_frame_instant_for_each_moment() {
         let dir = tempfile::tempdir().unwrap();
         write_arec(
@@ -2956,6 +3173,7 @@ mod tests {
                 kept: false,
                 expires_at_ms: None,
                 arec_copied: true,
+                title: None,
             },
         )
         .unwrap();

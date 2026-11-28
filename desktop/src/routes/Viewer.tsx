@@ -3,9 +3,11 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { ClipyWordmark } from "../components/ClipyWordmark";
+import { Icon } from "../components/recorder/ui";
 import { groupTranscriptLines } from "../lib/transcriptLines";
 import {
   readLocalRecording,
+  renameLocalRecording,
   revealLocalRecordingFile,
   updateOpenLocalArec,
   type LocalRecordingDto,
@@ -43,6 +45,10 @@ export default function Viewer() {
   const [copied, setCopied] = useState(false);
   const [transcriptCopied, setTranscriptCopied] = useState(false);
   const [autoOpen, setAutoOpen] = useState<"on" | "turningOff" | "off" | "dismissed">("on");
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [savingRename, setSavingRename] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const transcriptContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
@@ -62,6 +68,8 @@ export default function Viewer() {
 
   useEffect(() => {
     let disposed = false;
+    setRenaming(false);
+    setRenameError(null);
     const load = () => {
       readLocalRecording(id)
         .then((value) => {
@@ -144,6 +152,33 @@ export default function Viewer() {
     }
   };
 
+  const startRename = () => {
+    if (!recording) return;
+    setRenameError(null);
+    setRenameDraft(recording.title ?? "");
+    setRenaming(true);
+  };
+
+  const cancelRename = () => {
+    setRenaming(false);
+    setRenameError(null);
+  };
+
+  const submitRename = async () => {
+    if (!recording || savingRename) return;
+    setSavingRename(true);
+    setRenameError(null);
+    try {
+      const nextTitle = await renameLocalRecording(recording.id, renameDraft);
+      setRecording((prev) => (prev ? { ...prev, title: nextTitle } : prev));
+      setRenaming(false);
+    } catch (err) {
+      setRenameError(String(err));
+    } finally {
+      setSavingRename(false);
+    }
+  };
+
   if (error) {
     return (
       <main className="flex h-screen items-center justify-center bg-surface px-8 text-center text-ink-text">
@@ -158,14 +193,76 @@ export default function Viewer() {
     return <main className="h-screen bg-surface" />;
   }
 
+  const canRename = recording.stage === "ready" || recording.stage === "failed";
+  const hasTitle = Boolean(recording.title);
+  const dateText = recordedOn(recording.recordedAtMs, locale);
+  const displayTitle = recording.title || t("recordedFrom", { date: dateText });
   return (
     <main className="flex h-screen flex-col overflow-hidden bg-surface text-ink-text">
       <header className="flex items-center gap-4 border-b border-subtle px-6 py-3">
         <ClipyWordmark size={22} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[15px] font-semibold">{t("recordedFrom", { date: recordedOn(recording.recordedAtMs, locale) })}</p>
+          {renaming ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitRename();
+              }}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <input
+                type="text"
+                autoFocus
+                value={renameDraft}
+                disabled={savingRename}
+                aria-label={t("renameLabel")}
+                placeholder={t("renamePlaceholder")}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    cancelRename();
+                  }
+                }}
+                className="min-w-[200px] max-w-sm flex-1 rounded-lg border border-strong bg-row px-2.5 py-1 text-[14px] font-semibold text-ink-text placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-flash-500/50"
+              />
+              <button
+                type="submit"
+                disabled={savingRename}
+                className="rounded-full bg-flash-500 px-3 py-1 text-[12px] font-semibold text-white hover:bg-flash-600 disabled:opacity-50"
+              >
+                {t("save")}
+              </button>
+              <button
+                type="button"
+                disabled={savingRename}
+                onClick={cancelRename}
+                className="rounded-full bg-row px-3 py-1 text-[12px] font-semibold text-ink-secondary hover:bg-row-hover disabled:opacity-50"
+              >
+                {t("cancel")}
+              </button>
+              {renameError && <p role="alert" className="w-full text-[12px] text-flash-600">{renameError}</p>}
+            </form>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2">
+              <p className="truncate text-[15px] font-semibold" title={displayTitle}>{displayTitle}</p>
+              {canRename && (
+                <button
+                  type="button"
+                  onClick={startRename}
+                  aria-label={t("rename")}
+                  title={t("rename")}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-medium text-ink-secondary hover:bg-row hover:text-ink-text"
+                >
+                  <Icon name="edit" size={13} />
+                  <span>{t("rename")}</span>
+                </button>
+              )}
+            </div>
+          )}
           <p className="text-[12px] text-ink-secondary">
             {clock(recording.durationMs)}
+            {hasTitle && dateText ? ` · ${dateText}` : ""}
             {recording.clickCount > 0 ? ` · ${t("clicks", { count: recording.clickCount })}` : ""}
             {` · ${t("onThisMac")}`}
           </p>

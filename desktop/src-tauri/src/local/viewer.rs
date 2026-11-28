@@ -36,6 +36,7 @@ pub struct LocalRecordingDto {
     recorded_at_ms: u64,
     stage: String,
     message: String,
+    title: Option<String>,
     segments: Vec<TranscriptSegmentDto>,
     frames: Vec<FrameDto>,
     click_count: usize,
@@ -85,6 +86,7 @@ pub fn read<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<LocalRecordingDt
         .as_array()
         .map(|events| events.iter().filter(|e| e["kind"] == "down").count())
         .unwrap_or(0);
+    let title = super::normalized_title(&dir);
     Ok(LocalRecordingDto {
         id: id.to_string(),
         video_path: dir.join("recording.mp4"),
@@ -94,6 +96,7 @@ pub fn read<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<LocalRecordingDt
         recorded_at_ms: status["updated_at_ms"].as_u64().unwrap_or(0),
         stage: status["stage"].as_str().unwrap_or("").to_string(),
         message: status["message"].as_str().unwrap_or("").to_string(),
+        title,
         segments,
         frames,
         click_count,
