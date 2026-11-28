@@ -292,7 +292,6 @@ async function finishedInApp($: $, options: PluginOptions, arec: string | null, 
 }
 
 const LOST_CONTACT = "Can't reach Clipy to check on the recording"
-let statusFails = 0
 
 /** The app quit or crashed mid-take: clear the CLI's session so Record works again, and say so. */
 async function appDied($: $, options: PluginOptions): Promise<void> {
@@ -306,7 +305,9 @@ async function appDied($: $, options: PluginOptions): Promise<void> {
 /** Every second the timer; every few, whether the app still records. */
 function watch($: $, options: PluginOptions): void {
   if (stopWatching) return
-  statusFails = 0
+  let statusFails = 0
+  let consecutiveDead = 0
+  let active = true
   let n = 0
   const timer = $.clock.every(1000, () => {
     n += 1
@@ -322,7 +323,9 @@ function watch($: $, options: PluginOptions): void {
         const { json, error } = parse(run)
         const state = json?.state
         const now = await read($, recording)
-        if (now.phase !== 'recording') return
+        if (!active || now.phase !== 'recording') return
+        const dead = run.exitCode === 0 && state === 'dead'
+        consecutiveDead = dead ? consecutiveDead + 1 : 0
         if (state === 'ended' || state === 'none') {
           statusFails = 0
           await finishedInApp($, options, now.arec, now.upload === true)
@@ -331,10 +334,10 @@ function watch($: $, options: PluginOptions): void {
           if (now.error?.startsWith(LOST_CONTACT)) {
             await update($, recording, (st): RecordState => (st.phase === 'recording' ? { ...st, error: null } : st))
           }
-        } else if (state === 'dead') {
+        } else if (dead) {
           // Once could be a blip while the app is busy; twice in a row, it is gone.
           statusFails += 1
-          if (statusFails >= 2) await appDied($, options)
+          if (consecutiveDead >= 2) await appDied($, options)
         } else {
           statusFails += 1
           if (statusFails >= STATUS_FAILS_BEFORE_ERROR) {
@@ -345,6 +348,8 @@ function watch($: $, options: PluginOptions): void {
           }
         }
       } catch (e) {
+        if (!active) return
+        consecutiveDead = 0
         statusFails += 1
         if (statusFails >= STATUS_FAILS_BEFORE_ERROR) {
           const why = e instanceof Error ? e.message : String(e)
@@ -357,7 +362,10 @@ function watch($: $, options: PluginOptions): void {
       }
     })()
   })
-  stopWatching = timer.cancel
+  stopWatching = () => {
+    active = false
+    timer.cancel()
+  }
 }
 
 async function start($: $, options: PluginOptions): Promise<void> {

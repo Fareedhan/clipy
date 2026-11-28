@@ -27,8 +27,8 @@ type Cli = {
   start?: Out | 'throw'
   stop?: Out | 'throw'
   abort?: 'throw'
-  /** What `session status` says; 'fail' makes the command itself fail. */
-  status?: string
+  /** A state, a raw status reply, or a simulated command failure. */
+  status?: string | Out | (() => Promise<Out>)
   /** Claude Code refuses the prompt the band submits. */
   submitDeny?: string
   /** Screens: the host app's bundle id, what `lsappinfo find` prints, and `clipy sources --json`. */
@@ -76,6 +76,9 @@ function host(on: On, cli: Cli, platform: 'macos' | 'linux' = 'macos') {
     }
     if (args.includes('session abort') && cli.abort === 'throw') return { deny: 'could not launch' }
     if (args.includes('session status')) {
+      if (cli.status === 'throw') return { deny: 'could not launch' }
+      if (typeof cli.status === 'function') return cli.status().then(ran)
+      if (typeof cli.status === 'object') return ran(cli.status)
       if (cli.status === 'fail') return ran({ exitCode: 1, stdout: '', stderr: 'error: bridge timed out\n' })
       return ran({ exitCode: 0, stdout: `{"state":"${cli.status ?? 'recording'}"}`, stderr: '' })
     }
@@ -751,6 +754,82 @@ test('Clipy quitting mid-recording says so, clears the session, and Record works
   expect(calls.some(c => c.join(' ').includes('session abort'))).toBe(true)
   expect(await ui.find({ key: 'record' })).toBeDefined()
   expect(prompts).toEqual([])
+  await ui.unmount()
+})
+
+test('a timeout followed by one dead reply keeps the controls until a second dead reply', async ($, on) => {
+  const cli: Cli = { version: '0.20.0', status: 'fail' }
+  const { calls, clock } = host(on, cli)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'record' })
+  await clock.advance(3_000)
+  cli.status = 'dead'
+  await clock.advance(3_000)
+  expect(calls.some(c => c.includes('abort'))).toBe(false)
+  expect(await ui.find({ key: 'stop' })).toBeDefined()
+  expect(await ui.find({ key: 'cancel' })).toBeDefined()
+  await clock.advance(3_000)
+  expect(calls.filter(c => c.includes('abort')).length).toBe(1)
+  expect(await ui.find({ key: 'record' })).toBeDefined()
+  await ui.unmount()
+})
+
+const interruptedReplies = {
+  timeout: 'fail',
+  healthy: 'recording',
+  unknown: 'unknown',
+  malformed: { exitCode: 0, stdout: '{', stderr: '' },
+  failed: { exitCode: 1, stdout: '{"state":"dead"}', stderr: 'bridge failed' },
+  exception: 'throw',
+}
+
+for (const [name, reply] of Object.entries(interruptedReplies)) {
+  test(`${name} status between dead polls breaks the streak`, async ($, on) => {
+    const cli: Cli = { version: '0.20.0' }
+    const { calls, clock } = host(on, cli)
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    await ui.press({ key: 'record' })
+    for (const status of ['dead', reply, 'dead']) {
+      cli.status = status
+      await clock.advance(3_000)
+    }
+    expect(calls.filter(c => c.includes('status')).length).toBe(3)
+    expect(calls.some(c => c.includes('abort'))).toBe(false)
+    expect(await ui.find({ key: 'stop' })).toBeDefined()
+    expect(await ui.find({ key: 'cancel' })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
+test('a new recording starts with no dead replies', async ($, on) => {
+  const { calls, clock } = host(on, { version: '0.20.0', status: 'dead' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'record' })
+  await clock.advance(3_000)
+  await ui.press({ key: 'cancel' })
+  await ui.press({ key: 'record' })
+  await clock.advance(3_000)
+  expect(calls.filter(c => c.includes('abort')).length).toBe(1) // the explicit Cancel
+  expect(await ui.find({ key: 'stop' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a late dead reply from a cancelled watcher cannot abort the next recording', async ($, on) => {
+  const cli: Cli = { version: '0.20.0', status: 'dead' }
+  const { calls, clock } = host(on, cli)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'record' })
+  await clock.advance(3_000)
+  let finish!: (reply: Out) => void
+  cli.status = () => new Promise<Out>(resolve => { finish = resolve })
+  await clock.advance(3_000)
+  await ui.press({ key: 'cancel' })
+  await ui.press({ key: 'record' })
+  cli.status = 'dead'
+  finish({ exitCode: 0, stdout: '{"state":"dead"}', stderr: '' })
+  await clock.advance(3_000)
+  expect(calls.filter(c => c.includes('abort')).length).toBe(1)
+  expect(await ui.find({ key: 'stop' })).toBeDefined()
   await ui.unmount()
 })
 
