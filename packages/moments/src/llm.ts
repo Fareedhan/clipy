@@ -113,23 +113,27 @@ export async function chatJSON<T = unknown>(opts: ChatOptions): Promise<{ parsed
     // Rules only. The planner's schema accepts an empty list.
     return { parsed: { moments: [] } as T, raw: { text: "" } };
   }
-  const res = await fetch(`${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
-    method: "POST",
-    redirect: "error",
-    signal: opts.signal,
-    headers: {
-      "Content-Type": "application/json",
-      ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}),
-      ...provider.headers,
-    },
-    body: JSON.stringify({
-      model: provider.model,
-      messages: opts.messages,
-      temperature: opts.temperature,
-      max_tokens: opts.maxTokens,
-      response_format: { type: "json_object" },
-    }),
-  });
+  const url = `${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const headers = {
+    "Content-Type": "application/json",
+    ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}),
+    ...provider.headers,
+  };
+  const send = (request: Record<string, unknown>) =>
+    fetch(url, { method: "POST", redirect: "error", signal: opts.signal, headers, body: JSON.stringify(request) });
+  const request: Record<string, unknown> = {
+    model: provider.model,
+    messages: opts.messages,
+    temperature: opts.temperature,
+    max_tokens: opts.maxTokens,
+    response_format: { type: "json_object" },
+  };
+  let res = await send(request);
+  if (!res.ok && (await rejectsSamplingParams(res))) {
+    // A reasoning model: the same request in the form it accepts, once.
+    const { max_tokens, temperature: _temperature, ...rest } = request;
+    res = await send({ ...rest, max_completion_tokens: max_tokens });
+  }
   if (!res.ok) {
     // The body can echo the transcript, so it is not included in the message.
     throw new LLMError({
@@ -196,4 +200,22 @@ async function readCapped(res: Response, maxBytes: number): Promise<string> {
     chunks.push(value);
   }
   return Buffer.concat(chunks, total).toString("utf8");
+}
+
+/**
+ * OpenAI's reasoning models (the o-series and GPT-5) reject `max_tokens`
+ * (they take `max_completion_tokens`) and any temperature but the default.
+ * Which models those are is only known from the answer, so a 400 whose error
+ * names either parameter is retried once in the form they accept. Only the
+ * error's `param` and `message` are read; the body is never surfaced.
+ */
+async function rejectsSamplingParams(res: Response): Promise<boolean> {
+  if (res.status !== 400) return false;
+  try {
+    const text = await readCapped(res, 64 * 1024);
+    const error = (JSON.parse(text) as { error?: { param?: unknown; message?: unknown } } | null)?.error;
+    return /\b(max_tokens|temperature)\b/.test(`${error?.param ?? ""} ${error?.message ?? ""}`);
+  } catch {
+    return false;
+  }
 }
