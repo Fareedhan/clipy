@@ -1195,6 +1195,7 @@ mod tests {
             bytes: 0,
             kept: false,
             expires_at_ms: None,
+            recorded_at_ms: 0,
             arec_copied: false,
         }
     }

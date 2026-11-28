@@ -119,7 +119,7 @@ pub struct Status {
     pub message: String,
     pub directory: PathBuf,
     pub arec_path: Option<PathBuf>,
-    // Listing recomputes these three from disk; the persisted copy in
+    // Listing recomputes these four from disk; the persisted copy in
     // status.json is a checkpoint, never the authority.
     #[serde(default)]
     pub bytes: u64,
@@ -127,6 +127,9 @@ pub struct Status {
     pub kept: bool,
     #[serde(default)]
     pub expires_at_ms: Option<u64>,
+    /// When the recording was made (see `viewer::recorded_at_ms`).
+    #[serde(default)]
+    pub recorded_at_ms: u64,
     /// Whether the AREC path actually reached the clipboard. Only ever true
     /// on `ready`, and only after the write returned Ok, so no surface can
     /// tell the user to paste something that is not there.
@@ -479,6 +482,7 @@ fn write_status<R: Runtime>(
         bytes: 0,
         kept: dir.join("keep").exists(),
         expires_at_ms: None,
+        recorded_at_ms: 0,
         arec_copied,
     };
     write_json(&dir.join("status.json"), &status)?;
@@ -2084,6 +2088,10 @@ fn scan_local_recordings(
             rewrite_audio_line(&dir);
         }
         row.bytes = dir_bytes(&dir);
+        row.recorded_at_ms = viewer::recorded_at_ms(
+            &viewer::read_json(&dir.join("metadata.json")),
+            row.updated_at_ms,
+        );
         rows.push(row);
     }
     rows.sort_by_key(|row| std::cmp::Reverse(row.updated_at_ms));
@@ -2955,6 +2963,7 @@ mod tests {
                 bytes: 0,
                 kept: false,
                 expires_at_ms: None,
+                recorded_at_ms: 0,
                 arec_copied: true,
             },
         )
@@ -3120,6 +3129,32 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert!(rows[0].expires_at_ms.is_some_and(|at| at < now));
         assert!(expired.join("recording.mp4").exists());
+    }
+
+    #[test]
+    fn listing_dates_a_recording_by_when_it_was_made() {
+        let root = tempfile::tempdir().unwrap();
+        let now = LOCAL_RETENTION_MS * 4;
+        // Retried a day after it was made: updated_at_ms moved, createdAtMs did not.
+        let retried = ready_recording(
+            root.path(),
+            "88888888-8888-4888-8888-888888888888",
+            now - 1000,
+        );
+        write_json(
+            &retried.join("metadata.json"),
+            &json!({"createdAtMs": now - 1000 - 86_400_000}),
+        )
+        .unwrap();
+        // Made by a build that wrote no createdAtMs.
+        ready_recording(
+            root.path(),
+            "99999999-9999-4999-8999-999999999999",
+            now - 2000,
+        );
+        let rows = scan_local_recordings(root.path(), false, now, &|_| Ok(())).unwrap();
+        assert_eq!(rows[0].recorded_at_ms, now - 1000 - 86_400_000);
+        assert_eq!(rows[1].recorded_at_ms, now - 2000);
     }
 
     #[test]
