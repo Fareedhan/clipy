@@ -349,6 +349,45 @@ describe("gemini", () => {
     expect(n).toBe(3);
     expect(r.language).toBe("de");
   });
+  it("keeps the earliest language when piece counts are tied", async () => {
+    const languages = ["en", "de", "en", "de"];
+    let n = 0;
+
+    server = await fakeServer((_req, res) => {
+      const language = languages[n++];
+      json(res, reply({ language, segments: [] }));
+    });
+
+    const input = await audioInput(40);
+    const r = await transcribeGemini(
+      input,
+      { apiKey: KEY, baseUrl: server.url, model: "gemini-x" },
+      { maxSec: 12, targetSec: 10 },
+    );
+
+    expect(n).toBe(4);
+    expect(r.language).toBe("en");
+  });
+
+  it("ignores transcript pieces without a detected language", async () => {
+    const languages = ["en", undefined, "de"];
+    let n = 0;
+
+    server = await fakeServer((_req, res) => {
+      const language = languages[n++];
+      json(res, reply({ language, segments: [] }));
+    });
+
+    const input = await audioInput(30);
+    const r = await transcribeGemini(
+      input,
+      { apiKey: KEY, baseUrl: server.url, model: "gemini-x" },
+      { maxSec: 12, targetSec: 10 },
+    );
+
+    expect(n).toBe(3);
+    expect(r.language).toBe("en");
+  });
   it("rejects an answer that is not the transcript format", async () => {
     server = await fakeServer((_req, res) => json(res, reply({ words: [SECRET_TEXT] })));
     const err = await transcribeGemini(await audioInput(1), { apiKey: KEY, baseUrl: server.url }).catch((e: Error) => e);
