@@ -80,6 +80,8 @@ ffmpeg that has x11grab and libx264 (`sudo apt-get install ffmpeg xvfb xauth
 libxtst6`); elsewhere they are skipped and the rest of the suite still runs.
 The other packages run anywhere.
 
+For a ready-to-use Linux development environment, open this repository in GitHub Codespaces or VS Code with the Dev Containers extension and select **Reopen in Container**. The development container uses Node.js 24, enables Corepack to select the pnpm version specified in `package.json`, and installs the Linux dependencies required for capture tests, including ffmpeg, Xvfb, xauth, libxtst6 and Python 3. Dependencies are installed automatically when the container is created.
+
 `packages/moments/src/generated/` is generated from the code the hosted
 Clipy uses, so both pick moments the same way. Propose changes to it in a
 pull request as usual; a maintainer applies the change at its source so the
