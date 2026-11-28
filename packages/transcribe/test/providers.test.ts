@@ -338,6 +338,21 @@ describe("gemini", () => {
     expect((err as Error).message).not.toContain(SECRET_TEXT);
   });
 
+  it("parses raw JSON containing triple backticks and JSON wrapped in outer code fences", async () => {
+    const replies = [
+      reply({ segments: [{ start: 0, end: 2, text: "Use ```npm test``` here" }] }),
+      reply("```json\n" + JSON.stringify({ segments: [{ start: 0, end: 2, text: "Fenced ```code``` reply" }] }) + "\n```"),
+    ];
+    let i = 0;
+    server = await fakeServer((_req, res) => json(res, replies[i++]));
+
+    const raw = await transcribeGemini(await audioInput(2), { apiKey: KEY, baseUrl: server.url });
+    expect(raw.segments).toEqual([{ startMs: 0, endMs: 2000, text: "Use ```npm test``` here" }]);
+
+    const fenced = await transcribeGemini(await audioInput(2), { apiKey: KEY, baseUrl: server.url });
+    expect(fenced.segments).toEqual([{ startMs: 0, endMs: 2000, text: "Fenced ```code``` reply" }]);
+  });
+
   it("reports HTTP errors safely", async () => {
     server = await fakeServer((_req, res) => json(res, { error: { message: SECRET_TEXT } }, 400));
     await expectSafeError(transcribeGemini(await audioInput(1), { apiKey: KEY, baseUrl: server.url }), "gemini", 400);

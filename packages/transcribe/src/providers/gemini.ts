@@ -56,7 +56,7 @@ const Answer = z
 
 /** Pull the JSON object out of a reply, tolerating a ```json fence. */
 function parseReply(text: string): unknown {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
+  const fenced = /^\s*```(?:json)?\s*([\s\S]*?)\s*```\s*$/i.exec(text);
   const body = (fenced ? fenced[1] : text).trim();
   return JSON.parse(body);
 }
