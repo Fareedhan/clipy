@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import {
   cancelTalkKeyCapture,
@@ -66,6 +66,9 @@ export function ShortcutsEditor({
 }) {
   const t = useTranslations("desktop.shortcuts");
   const tTalk = useTranslations("desktop.settings.talk");
+  const tShortcuts = useTranslations("desktop.local.preferences.shortcuts");
+  const id = useId();
+  const fields = useRef<Partial<Record<RecorderShortcutAction | "stop" | TalkKind, HTMLButtonElement | null>>>({});
   const [rows, setRows] = useState<RecorderShortcutDto[]>([]);
   const [listening, setListening] = useState<RecorderShortcutAction | "stop" | TalkKind | null>(null);
   const listeningTalk = listening === "show" || listening === "dictate";
@@ -162,8 +165,12 @@ export function ShortcutsEditor({
   );
 
   useEffect(() => {
-    if (!listening || listening === "show" || listening === "dictate") return;
+    if (!listening || listening === "show" || listening === "dictate" || busy) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        setListening(null);
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       if (e.key === "Escape") {
@@ -179,70 +186,30 @@ export function ShortcutsEditor({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [listening, commit]);
+  }, [listening, busy, commit]);
 
   const keyField = ({
-    active,
+    target,
     caps,
-    label,
-    onClick,
+    name,
+    hotkey,
+    onCapture,
+    onCancel,
     onClear,
     pressText,
   }: {
-    active: boolean;
+    target: RecorderShortcutAction | "stop" | TalkKind;
     caps: string[];
-    label: string;
-    onClick: () => void;
+    name: string;
+    hotkey: string;
+    onCapture: () => void;
+    onCancel: () => void;
     onClear?: () => void;
     pressText: string;
-  }) => (
-    <div
-      className={`flex h-11 w-full items-center gap-2 rounded-xl border bg-surface px-2.5 transition-colors ${
-        active ? "border-flash-500 ring-2 ring-flash-500/25" : "border-subtle"
-      }`}
-    >
-      <button
-        type="button"
-        disabled={busy}
-        onClick={onClick}
-        aria-label={label}
-        className="flex h-full min-w-0 flex-1 items-center text-left"
-      >
-        {active ? (
-          <span className="text-[12px] text-ink-secondary">{pressText}</span>
-        ) : caps.length === 0 ? (
-          <span className="text-[12px] text-ink-secondary">{t("clickToSet")}</span>
-        ) : (
-          <span className="flex items-center gap-1">
-            {caps.map((cap, i) => (
-              <kbd
-                key={`${cap}-${i}`}
-                className="inline-flex h-7 min-w-[26px] items-center justify-center whitespace-nowrap rounded-md border border-strong bg-row px-1.5 font-sans text-[12px] font-semibold text-ink-text"
-              >
-                {cap}
-              </kbd>
-            ))}
-          </span>
-        )}
-      </button>
-      {onClear && caps.length > 0 && !active && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onClear}
-          aria-label={t("clearLabel")}
-          title={t("clear")}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink-text text-canvas hover:bg-ink-text/80"
-        >
-          <Icon name="close" size={12} />
-        </button>
-      )}
-    </div>
-  );
-
-  const field = (target: RecorderShortcutAction | "stop", hotkey: string, clearable: boolean) => {
+  }) => {
     const active = listening === target;
-    const caps = keycaps(hotkey);
+    const hintId = `${id}-${target}-hint`;
+    const listeningId = `${id}-listening`;
     return (
       <div
         className={`flex h-11 w-full items-center gap-2 rounded-xl border bg-surface px-2.5 transition-colors ${
@@ -251,16 +218,22 @@ export function ShortcutsEditor({
       >
         <button
           type="button"
-          disabled={busy}
-          onClick={() => setListening(active ? null : target)}
-          aria-label={(() => {
-            const name = target === "stop" ? t("stopName") : t(`rows.${target}.label`);
-            return hotkey ? t("fieldLabelSet", { name, hotkey: formatHotkey(hotkey) }) : t("fieldLabel", { name });
-          })()}
-          className="flex h-full min-w-0 flex-1 items-center text-left"
+          ref={(node) => { fields.current[target] = node; }}
+          aria-disabled={busy || undefined}
+          aria-describedby={active ? `${hintId} ${listeningId}` : hintId}
+          onBlur={() => { if (active) onCancel(); }}
+          onKeyDown={(event) => {
+            if (!active || event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            onCancel();
+          }}
+          onClick={() => { if (!busy) onCapture(); }}
+          aria-label={hotkey ? t("fieldLabelSet", { name, hotkey }) : t("fieldLabel", { name })}
+          className="flex h-full min-w-0 flex-1 items-center rounded-lg text-left"
         >
           {active ? (
-            <span className="text-[12px] text-ink-secondary">{t("pressKeys")}</span>
+            <span id={listeningId} role="status" className="text-[12px] text-ink-secondary">{pressText}</span>
           ) : caps.length === 0 ? (
             <span className="text-[12px] text-ink-secondary">{t("clickToSet")}</span>
           ) : (
@@ -276,12 +249,15 @@ export function ShortcutsEditor({
             </span>
           )}
         </button>
-        {clearable && hotkey && !active && (
+        {onClear && caps.length > 0 && !active && (
           <button
             type="button"
             disabled={busy}
-            onClick={() => void commit(target as RecorderShortcutAction, "")}
-            aria-label={t("clearLabel")}
+            onClick={() => {
+              fields.current[target]?.focus();
+              onClear();
+            }}
+            aria-label={tShortcuts("clearLabel", { label: name })}
             title={t("clear")}
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink-text text-canvas hover:bg-ink-text/80"
           >
@@ -292,10 +268,22 @@ export function ShortcutsEditor({
     );
   };
 
+  const field = (target: RecorderShortcutAction | "stop", name: string, hotkey: string) =>
+    keyField({
+      target,
+      caps: keycaps(hotkey),
+      name,
+      hotkey: hotkey ? formatHotkey(hotkey) : "",
+      onCapture: () => setListening(listening === target ? null : target),
+      onCancel: () => setListening((current) => current === target ? null : current),
+      onClear: target === "stop" || !hotkey ? undefined : () => void commit(target, ""),
+      pressText: t("pressKeys"),
+    });
+
   return (
     <div>
-      <Row label={t("startStop")} hint={t("worksAnywhere")}>
-        {field("stop", stopHotkey, false)}
+      <Row id={`${id}-stop`} label={t("startStop")} hint={t("worksAnywhere")}>
+        {field("stop", t("stopName"), stopHotkey)}
       </Row>
       {talk?.supported &&
         (["show", "dictate"] as const).map((kind) => {
@@ -303,14 +291,16 @@ export function ShortcutsEditor({
           const name = kind === "show" ? t("talk.label") : t("talk.dictateLabel");
           const caps = talkKeycaps(key, (k) => t(`talk.keys.${k}`));
           return (
-            <Row key={kind} label={name} hint={kind === "show" ? t("talk.hint") : t("talk.dictateHint")}>
+            <Row key={kind} id={`${id}-${kind}`} label={name} hint={kind === "show" ? t("talk.hint") : t("talk.dictateHint")}>
               {keyField({
-                active: listening === kind,
+                target: kind,
                 caps,
-                label: key === "off" ? t("fieldLabel", { name }) : t("fieldLabelSet", { name, hotkey: caps.join(" ") }),
+                name,
+                hotkey: caps.join(" "),
                 // Only one native capture runs at a time: a click while the
                 // other talk field listens just stops that one.
-                onClick: () => (listeningTalk ? void cancelTalkKeyCapture() : void recordTalkKey(kind)),
+                onCapture: () => (listeningTalk ? void cancelTalkKeyCapture() : void recordTalkKey(kind)),
+                onCancel: () => void cancelTalkKeyCapture(),
                 onClear: () => void clearTalkKey(kind),
                 pressText: t("talk.press"),
               })}
@@ -333,22 +323,22 @@ export function ShortcutsEditor({
       {ROWS.map((action) => {
         const current = rows.find((r) => r.action === action);
         return (
-          <Row key={action} label={t(`rows.${action}.label`)} hint={t(`rows.${action}.hint`)}>
-            {field(action, current?.hotkey ?? "", true)}
+          <Row key={action} id={`${id}-${action}`} label={t(`rows.${action}.label`)} hint={t(`rows.${action}.hint`)}>
+            {field(action, t(`rows.${action}.label`), current?.hotkey ?? "")}
           </Row>
         );
       })}
-      {error && <p className="px-5 pb-2 text-[12px] text-flash-600">{error}</p>}
+      {error && <p role="alert" className="px-5 pb-2 text-[12px] text-flash-600">{error}</p>}
     </div>
   );
 }
 
-function Row({ label, hint, children }: { label: string; hint: string; children: React.ReactNode }) {
+function Row({ id, label, hint, children }: { id: string; label: string; hint: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-3 px-5 py-2">
       <div className="w-[96px] shrink-0">
         <div className="text-[14px] font-semibold leading-tight text-ink-text">{label}</div>
-        <div className="text-[11px] leading-snug text-ink-secondary">{hint}</div>
+        <div id={`${id}-hint`} className="text-[11px] leading-snug text-ink-secondary">{hint}</div>
       </div>
       <div className="min-w-0 flex-1">{children}</div>
     </div>

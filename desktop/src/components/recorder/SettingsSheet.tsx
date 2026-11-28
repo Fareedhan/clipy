@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-shell";
 import { useTranslations } from "use-intl";
 import {
@@ -110,6 +110,15 @@ const LOCAL_RETENTION_DAYS = 14;
 export function SettingsSheet(p: SettingsSheetProps) {
   const t = useTranslations("desktop.settings");
   const language = useLanguageChoice();
+  const panelId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    // The official edition can open an in-window update dialog above Settings.
+    if (LOCAL_EDITION) dialog.showModal();
+    else dialog.show();
+    return () => dialog.close();
+  }, []);
   const [tab, setTab] = useState<SettingsTab>(p.initialTab ?? "enhance");
   const [loginItem, setLoginItem] = useState<LoginItemStatus | null>(null);
   const [loginItemError, setLoginItemError] = useState<string | null>(null);
@@ -192,9 +201,29 @@ export function SettingsSheet(p: SettingsSheetProps) {
   const initials = (p.user?.name ?? p.user?.email ?? "").split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase() ?? "").join("") || "·";
 
   return (
-    <div className="clipy-sheet">
+    <dialog
+      ref={dialogRef}
+      aria-label={t("title")}
+      className="clipy-sheet clipy-settings m-0 h-full max-h-none w-full max-w-none border-0 p-0 text-inherit backdrop:bg-transparent"
+      onCancel={(event) => { event.preventDefault(); p.onBack(); }}
+      onKeyDown={(event) => {
+        if (!LOCAL_EDITION || event.key !== "Tab" || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
+        // WKWebView otherwise visits the web area and the dialog itself
+        // between the last and first controls of a modal sheet.
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          ":is(button, input, textarea, select, a[href], [tabindex]):not(:disabled)",
+        )).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.target !== (event.shiftKey ? first : last)) return;
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }}
+    >
       <ScreenHeader title={t("title")} onBack={p.onBack} />
       <Tabs
+        panelId={panelId}
+        label={t("title")}
         tabs={[
           { value: "enhance", label: t("tabs.enhance") },
           { value: "video", label: t("tabs.video") },
@@ -204,7 +233,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
         value={tab}
         onChange={setTab}
       />
-      <div className="clipy-scroll">
+      <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${tab}`} className="clipy-scroll">
         {tab === "enhance" && (
           <div key="enhance" className="clipy-fade-in">
             {/* This switch was decorative: permanently on, disabled, wired to
@@ -304,7 +333,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
               trailing={
                 <Switch
                   checked={p.persistWebcamPosition}
-                  disabled={saving === "bubble-position"}
+                  busy={saving === "bubble-position"}
                   onChange={(v) => void guarded("bubble-position", () => p.onPersistWebcamPosition(v))}
                   label={t("persistBubble.title")}
                 />
@@ -446,7 +475,8 @@ export function SettingsSheet(p: SettingsSheetProps) {
                 trailing={
                   <Switch
                     checked={loginItem === "enabled" || loginItem === "requiresApproval"}
-                    disabled={loginItem === null || loginItem === "unavailable" || saving === "login"}
+                    disabled={loginItem === null || loginItem === "unavailable"}
+                    busy={saving === "login"}
                     onChange={(v) => void guarded("login", async () => setLoginItem(await setLaunchAtLogin(v)))}
                     label={t("launchAtLogin.title")}
                   />
@@ -456,9 +486,9 @@ export function SettingsSheet(p: SettingsSheetProps) {
             <SettingRow
               title={t("showInDock.title")}
               subtitle={t("showInDock.subtitle")}
-              trailing={<Switch checked={p.showInDock} disabled={saving === "dock"} onChange={(v) => void guarded("dock", () => p.onShowInDock(v))} label={t("showInDock.title")} />}
+              trailing={<Switch checked={p.showInDock} busy={saving === "dock"} onChange={(v) => void guarded("dock", () => p.onShowInDock(v))} label={t("showInDock.title")} />}
             />
-            {loginItemError && <p className="px-5 pt-2 text-[12px] text-flash-600">{loginItemError}</p>}
+            {loginItemError && <p role="alert" className="px-5 pt-2 text-[12px] text-flash-600">{loginItemError}</p>}
 
             <SectionTitle>{t("sections.recording")}</SectionTitle>
             <SettingRow
@@ -467,7 +497,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
               trailing={
                 <Switch
                   checked={p.showRecordingControls}
-                  disabled={saving === "controls"}
+                  busy={saving === "controls"}
                   onChange={(v) => void guarded("controls", () => p.onShowRecordingControls(v))}
                   label={t("recordingControls.title")}
                 />
@@ -481,7 +511,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
               trailing={
                 <Switch
                   checked={p.screenshotEditor}
-                  disabled={saving === "screenshot-editor"}
+                  busy={saving === "screenshot-editor"}
                   onChange={(v) => void guarded("screenshot-editor", () => p.onScreenshotEditor(v))}
                   label={t("annotate.title")}
                 />
@@ -495,7 +525,8 @@ export function SettingsSheet(p: SettingsSheetProps) {
               trailing={
                 <Switch
                   checked={clipboardHistory ?? false}
-                  disabled={clipboardHistory === null || saving === "clipboard"}
+                  disabled={clipboardHistory === null}
+                  busy={saving === "clipboard"}
                   onChange={(v) => void toggleClipboardHistory(v)}
                   label={t("clipboardHistory")}
                 />
@@ -506,7 +537,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
                 {t("clipboardClash", { app: clipboardClash, hotkey: formatHotkey(clipboardKey.hotkey) })}
               </p>
             )}
-            {clipboardError && <p className="px-5 pt-2 text-[12px] text-flash-600">{clipboardError}</p>}
+            {clipboardError && <p role="alert" className="px-5 pt-2 text-[12px] text-flash-600">{clipboardError}</p>}
 
             {!LOCAL_EDITION && <TranscriptionSettings />}
             {!LOCAL_EDITION && <TranscriptionDictionary />}
@@ -529,7 +560,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
               trailing={
                 <Switch
                   checked={p.openLocalArec}
-                  disabled={saving === "arec"}
+                  busy={saving === "arec"}
                   onChange={(v) => void guarded("arec", () => p.onOpenLocalArec(v))}
                   label={t("openArec.title")}
                 />
@@ -564,7 +595,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
           </div>
         )}
       </div>
-    </div>
+    </dialog>
   );
 }
 
