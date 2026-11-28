@@ -4,6 +4,21 @@
 
 #![allow(dead_code)]
 
+pub(crate) const UNSUPPORTED: &str = if cfg!(target_os = "linux") {
+    "Capture is not supported on Linux yet."
+} else {
+    "Capture is only supported on macOS and Windows."
+};
+
+/// Reject before asking for consent, opening devices or creating a take.
+pub(crate) fn ensure_supported() -> Result<(), &'static str> {
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        Ok(())
+    } else {
+        Err(UNSUPPORTED)
+    }
+}
+
 pub mod failure;
 pub mod level;
 pub mod mic_reopen;

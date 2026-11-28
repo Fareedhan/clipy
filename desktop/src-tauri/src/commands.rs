@@ -24,7 +24,7 @@ use crate::types::{
     CursorPositionDto, SourceHighlightRectDto,
     StudioRecordingDto,
     VideoOptionsDto, WebcamCaptureDto, WebcamDeviceDto, WebcamLayoutDto, WebcamShapeDto,
-    WebcamSizeDto, WindowInfoDto, DEFAULT_COUNTDOWN_SECONDS, EVENT_MIC_CHECK_LEVEL,
+    WebcamSizeDto, WindowInfoDto, DEFAULT_COUNTDOWN_SECONDS,
     EVENT_AREA_SELECT_PURPOSE, EVENT_STUDIO_RECORDING_UPDATED, EVENT_WEBCAM_LAYOUT_CHANGED,
     EVENT_WEBCAM_START,
     EVENT_WEBCAM_STOP,
@@ -333,13 +333,7 @@ pub fn check_desktop_permissions() -> Result<DesktopPermissionsDto, String> {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        Ok(DesktopPermissionsDto {
-            screen_recording: PermissionStatusDto::NotNeeded,
-            accessibility: PermissionStatusDto::NotNeeded,
-            microphone: PermissionStatusDto::NotNeeded,
-            camera: PermissionStatusDto::NotNeeded,
-            ready: true,
-        })
+        Err(crate::capture::UNSUPPORTED.into())
     }
 }
 
@@ -404,7 +398,7 @@ pub async fn open_privacy_settings(pane: Option<String>) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = pane;
-        Ok(())
+        Err(crate::capture::UNSUPPORTED.into())
     }
 }
 
@@ -451,6 +445,7 @@ pub async fn probe_screen_capture(strict: Option<bool>) -> Result<bool, String> 
     #[cfg(not(target_os = "macos"))]
     {
         let _ = strict;
+        crate::capture::ensure_supported()?;
         Ok(true)
     }
 }
@@ -486,7 +481,7 @@ pub fn request_desktop_permission(permission: String) -> Result<bool, String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = permission;
-        Ok(true)
+        Err(crate::capture::UNSUPPORTED.into())
     }
 }
 
@@ -538,7 +533,7 @@ pub async fn request_camera_permission() -> Result<(), String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Ok(())
+        crate::capture::ensure_supported().map_err(String::from)
     }
 }
 
@@ -555,7 +550,7 @@ pub async fn list_webcam_devices() -> Result<Vec<WebcamDeviceDto>, String> {
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        Ok(Vec::new())
+        Err(crate::capture::UNSUPPORTED.into())
     }
 }
 
@@ -853,10 +848,11 @@ pub(crate) fn show_webcam_bubble_impl<R: Runtime>(
 fn show_webcam_bubble_for_request<R: Runtime>(
     app: &AppHandle<R>,
     device_id: Option<String>,
-    capturable: bool,
+    _capturable: bool,
     preview_request: u64,
     require_visible_panel: bool,
 ) -> Result<(), String> {
+    crate::capture::ensure_supported()?;
     if !crate::native_webcam::preview_request_is_current(preview_request) {
         return Ok(());
     }
@@ -919,7 +915,7 @@ fn show_webcam_bubble_for_request<R: Runtime>(
                 // bubble disappear from the captured MP4 even if it remains
                 // visible to the user.
                 unsafe {
-                    if capturable {
+                    if _capturable {
                         set_window_sharing_readonly(ns_window);
                     } else {
                         set_window_sharing_none(ns_window);
@@ -3970,7 +3966,7 @@ pub async fn get_source_thumbnail(source: CaptureSourceDto) -> Result<Option<Str
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = source;
-        Ok(None)
+        Err(crate::capture::UNSUPPORTED.into())
     }
 }
 
@@ -3990,10 +3986,7 @@ pub async fn list_capture_sources() -> Result<CaptureSourcesDto, String> {
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
-        Ok(CaptureSourcesDto {
-            displays: vec![],
-            windows: vec![],
-        })
+        Err(crate::capture::UNSUPPORTED.into())
     }
 }
 
@@ -4113,8 +4106,16 @@ pub async fn pick_window_at_click(app: AppHandle) -> Result<Option<u32>, String>
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = app;
-        Err("click-to-select windows is not available on this platform".to_string())
+        Err(crate::capture::UNSUPPORTED.into())
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[tokio::test]
+async fn linux_capture_reports_unsupported_in_the_picker_and_preflight() {
+    let message = "Capture is not supported on Linux yet.";
+    assert_eq!(list_capture_sources().await.unwrap_err(), message);
+    assert_eq!(crate::local::local_setup().await.unwrap_err(), message);
 }
 
 #[cfg(test)]
@@ -4224,6 +4225,7 @@ pub async fn start_recording(
     // the capture paths.
     intent: Option<crate::recording_intent::RecordingIntentDto>,
 ) -> Result<RecordingId, StartRecordingError> {
+    crate::capture::ensure_supported().map_err(StartRecordingError::message)?;
     let local = mode == Some(crate::types::RecordingMode::Local);
     let token = if local {
         crate::local::preflight_new_recording(&app)
@@ -4299,7 +4301,8 @@ pub async fn list_audio_input_devices() -> Result<Vec<AudioDeviceDto>, String> {
         #[cfg(target_os = "windows")]
         let rows = crate::capture::windows::list_input_devices();
         #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-        let rows: anyhow::Result<Vec<(String, bool)>> = Ok(vec![]);
+        let rows: anyhow::Result<Vec<(String, bool)>> =
+            Err(anyhow::anyhow!(crate::capture::UNSUPPORTED));
 
         rows.map(|rows| {
             rows.into_iter()
@@ -4327,7 +4330,7 @@ pub async fn check_microphone_input(
             device_id.as_deref(),
             std::time::Duration::from_millis(1_200),
             move |level| {
-                let _ = app.emit(EVENT_MIC_CHECK_LEVEL, level);
+                let _ = app.emit(crate::types::EVENT_MIC_CHECK_LEVEL, level);
             },
         )
         .await
@@ -4344,7 +4347,7 @@ pub async fn check_microphone_input(
             device_id.as_deref(),
             std::time::Duration::from_millis(1_200),
             move |level| {
-                let _ = app.emit(EVENT_MIC_CHECK_LEVEL, level);
+                let _ = app.emit(crate::types::EVENT_MIC_CHECK_LEVEL, level);
             },
         )
         .await
@@ -4358,22 +4361,16 @@ pub async fn check_microphone_input(
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (app, device_id);
-        // Linux dev builds have no capture backend; reporting `has_input:
-        // true` keeps the shared React preflight from blocking, and is honest
-        // in that we genuinely cannot tell.
-        Ok(MicSignalCheckDto {
-            device_name: "Mic check unavailable on this platform".to_string(),
-            level: 0.0,
-            has_input: true,
-        })
+        Err(crate::capture::UNSUPPORTED.into())
     }
 }
 
 /// Keep the popover's mic row live for the whole panel session on ONE input
 /// stream. Returns the monitor generation; hand it back to `stop_mic_monitor`.
 #[tauri::command]
-pub fn start_mic_monitor(app: AppHandle, device_id: Option<String>) -> u64 {
-    crate::mic_monitor::start(app, device_id)
+pub fn start_mic_monitor(app: AppHandle, device_id: Option<String>) -> Result<u64, String> {
+    crate::capture::ensure_supported()?;
+    Ok(crate::mic_monitor::start(app, device_id))
 }
 
 #[tauri::command]

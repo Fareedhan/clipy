@@ -285,7 +285,7 @@ fn native(input: Value) -> Result<Value> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = input;
-        bail!("Local mode is available on macOS and Windows only")
+        bail!(crate::capture::UNSUPPORTED)
     }
 }
 
