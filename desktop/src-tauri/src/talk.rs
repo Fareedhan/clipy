@@ -431,6 +431,19 @@ fn fn_usage() -> Option<&'static str> {
     None
 }
 
+/// Whether a talk take is running, from the key press until its paste. Such
+/// a take stays out of view: the popover is not brought back after it.
+pub(crate) fn take_in_progress() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        mac::session_active()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 /// Starts the key watcher. Safe to call once at launch; does nothing off
 /// macOS.
 pub fn init(app: &AppHandle) {
@@ -619,6 +632,10 @@ mod mac {
     }
 
     static SESSION: parking_lot::Mutex<Option<Session>> = parking_lot::Mutex::new(None);
+
+    pub(super) fn session_active() -> bool {
+        SESSION.lock().is_some()
+    }
 
     pub(super) fn init(app: &AppHandle) {
         if STARTED.swap(true, Ordering::SeqCst) {
