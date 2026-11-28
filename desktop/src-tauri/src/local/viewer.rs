@@ -51,6 +51,10 @@ fn read_json(path: &Path) -> Value {
 
 pub fn read<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<LocalRecordingDto> {
     let dir = super::directory(app, id)?;
+    read_in_dir(&dir, id)
+}
+
+pub(crate) fn read_in_dir(dir: &Path, id: &str) -> Result<LocalRecordingDto> {
     let status = read_json(&dir.join("status.json"));
     if status.is_null() {
         bail!("Recording not found on this Mac");
@@ -86,12 +90,12 @@ pub fn read<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<LocalRecordingDt
         .as_array()
         .map(|events| events.iter().filter(|e| e["kind"] == "down").count())
         .unwrap_or(0);
-    let title = super::normalized_title(&dir);
+    let title = super::normalized_title(dir);
     Ok(LocalRecordingDto {
         id: id.to_string(),
         video_path: dir.join("recording.mp4"),
         arec_path: dir.join("recording.arec"),
-        directory: dir,
+        directory: dir.to_path_buf(),
         duration_ms: metadata["duration_ms"].as_u64().unwrap_or(0),
         recorded_at_ms: status["updated_at_ms"].as_u64().unwrap_or(0),
         stage: status["stage"].as_str().unwrap_or("").to_string(),
@@ -193,5 +197,50 @@ pub fn reveal_local_recording_file(path: PathBuf) -> Result<(), String> {
     {
         let _ = path;
         Err("Local mode is available on macOS and Windows only".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn viewer_reads_normalized_title_and_reflects_rename_and_clear() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "11111111-1111-4111-8111-111111111111";
+        std::fs::write(
+            dir.path().join("status.json"),
+            serde_json::to_vec(&json!({
+                "id": id,
+                "stage": "ready",
+                "message": "Ready",
+                "directory": dir.path(),
+                "updated_at_ms": 1700000000000_u64
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("recording.arec"), "# Local recording\n").unwrap();
+
+        let untitled = read_in_dir(dir.path(), id).unwrap();
+        assert_eq!(untitled.title, None);
+        assert_eq!(untitled.recorded_at_ms, 1700000000000);
+
+        super::super::rename_in_dir(dir.path(), false, "  Viewer\n  sync  ").unwrap();
+        let renamed = read_in_dir(dir.path(), id).unwrap();
+        assert_eq!(renamed.title.as_deref(), Some("Viewer sync"));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("recording.arec")).unwrap(),
+            "# Viewer sync\n"
+        );
+
+        super::super::rename_in_dir(dir.path(), false, "   ").unwrap();
+        let cleared = read_in_dir(dir.path(), id).unwrap();
+        assert_eq!(cleared.title, None);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("recording.arec")).unwrap(),
+            "# Local recording\n"
+        );
     }
 }

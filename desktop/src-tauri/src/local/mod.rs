@@ -2229,7 +2229,7 @@ fn is_recording_processing<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> bool {
         || read_status(dir).is_some_and(|s| !matches!(s.stage.as_str(), "ready" | "failed"))
 }
 
-fn rename_in_dir(dir: &Path, processing: bool, title: &str) -> Result<Option<String>> {
+pub(crate) fn rename_in_dir(dir: &Path, processing: bool, title: &str) -> Result<Option<String>> {
     if !dir.is_dir() {
         bail!("That recording is no longer on this {DEVICE}");
     }
@@ -2254,6 +2254,12 @@ fn rename_in_dir(dir: &Path, processing: bool, title: &str) -> Result<Option<Str
     Ok(normalized)
 }
 
+#[derive(Clone, Serialize)]
+struct RenamedEvent<'a> {
+    id: &'a str,
+    title: Option<&'a str>,
+}
+
 #[tauri::command]
 pub fn rename_local_recording(
     app: AppHandle,
@@ -2262,7 +2268,17 @@ pub fn rename_local_recording(
 ) -> Result<Option<String>, String> {
     let dir = directory(&app, &id).map_err(|e| e.to_string())?;
     let processing = is_recording_processing(&app, &dir);
-    rename_in_dir(&dir, processing, &title).map_err(|e| format!("{e:#}"))
+    let next = rename_in_dir(&dir, processing, &title).map_err(|e| format!("{e:#}"))?;
+    if let Err(err) = app.emit(
+        "local-recording-renamed",
+        RenamedEvent {
+            id: &id,
+            title: next.as_deref(),
+        },
+    ) {
+        tracing::warn!("local rename emit failed: {err:#}");
+    }
+    Ok(next)
 }
 
 #[tauri::command]

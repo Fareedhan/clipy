@@ -6,6 +6,7 @@ import { ClipyWordmark } from "../components/ClipyWordmark";
 import { Icon } from "../components/recorder/ui";
 import { groupTranscriptLines } from "../lib/transcriptLines";
 import {
+  onLocalRecordingRenamed,
   readLocalRecording,
   renameLocalRecording,
   revealLocalRecordingFile,
@@ -83,8 +84,20 @@ export default function Viewer() {
         });
     };
     load();
+    let unlisten: (() => void) | undefined;
+    void onLocalRecordingRenamed((payload) => {
+      if (!disposed && payload.id === id) {
+        setRecording((prev) => (prev ? { ...prev, title: payload.title } : prev));
+      }
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     return () => {
       disposed = true;
+      unlisten?.();
     };
   }, [id]);
 
@@ -196,7 +209,7 @@ export default function Viewer() {
   const canRename = recording.stage === "ready" || recording.stage === "failed";
   const hasTitle = Boolean(recording.title);
   const dateText = recordedOn(recording.recordedAtMs, locale);
-  const displayTitle = recording.title || t("recordedFrom", { date: dateText });
+  const displayTitle = recording.title || (dateText ? t("recordedFrom", { date: dateText }) : t("untitled"));
   return (
     <main className="flex h-screen flex-col overflow-hidden bg-surface text-ink-text">
       <header className="flex items-center gap-4 border-b border-subtle px-6 py-3">

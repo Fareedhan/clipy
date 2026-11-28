@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useFormatter, useTranslations } from "use-intl";
 import { deviceName, isWindows } from "../lib/platform";
 import { LOCAL_EDITION } from "../lib/edition";
-import { renameLocalRecording } from "../lib/bridge";
+import { onLocalRecordingRenamed, renameLocalRecording } from "../lib/bridge";
 
 type LocalRecording = {
   id: string;
@@ -77,7 +77,15 @@ export default function LocalModePanel({ signedIn, listAll = false }: { signedIn
     const poll = () => { if (active) void refresh(); };
     poll();
     const timer = window.setInterval(poll, 2000);
-    return () => { active = false; window.clearInterval(timer); };
+    let unlisten: (() => void) | undefined;
+    void onLocalRecordingRenamed(({ id, title }) => {
+      if (!active) return;
+      setRecordings((prev) => prev.map((row) => (row.id === id ? { ...row, title } : row)));
+    }).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    }).catch(() => {});
+    return () => { active = false; window.clearInterval(timer); unlisten?.(); };
   }, [refresh]);
 
   const signIn = async () => {

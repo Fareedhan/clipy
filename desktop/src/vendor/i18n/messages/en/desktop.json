@@ -843,6 +843,7 @@
   "viewer": {
     "notOnMac": "This recording is not on this Mac.",
     "recordedFrom": "Recording from {date}",
+    "untitled": "Local recording",
     "rename": "Rename",
     "renameLabel": "Recording title",
     "renamePlaceholder": "Name this recording",

@@ -1749,8 +1749,21 @@ export function readLocalRecording(id: string): Promise<LocalRecordingDto> {
   return invoke<LocalRecordingDto>("read_local_recording", { id });
 }
 
+export interface LocalRecordingRenamedDto {
+  id: string;
+  title: string | null;
+}
+
 export function renameLocalRecording(id: string, title: string): Promise<string | null> {
   return invoke<string | null>("rename_local_recording", { id, title });
+}
+
+export function onLocalRecordingRenamed(
+  handler: (payload: LocalRecordingRenamedDto) => void,
+): Promise<UnlistenFn> {
+  return listenIfAvailable<LocalRecordingRenamedDto>("local-recording-renamed", (event) =>
+    handler(event.payload),
+  );
 }
 
 export function showLocalViewer(id: string): Promise<void> {
