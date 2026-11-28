@@ -223,10 +223,10 @@ use crate::capture::windows::{
     MicSupervisor as WinMicSupervisor, ScreenCaptureHandles as WinScreenCaptureHandles,
     ScreenCapturer as WinScreenCapturer, VideoFrame as WinVideoFrame,
 };
-#[cfg(target_os = "windows")]
-use crate::encoder::{Config as EncoderConfig, Mp4Encoder, AUDIO_CHANNELS, VIDEO_TIME_BASE};
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 use crate::encoder::SAMPLE_RATE;
+#[cfg(target_os = "windows")]
+use crate::encoder::{Config as EncoderConfig, Mp4Encoder, AUDIO_CHANNELS, VIDEO_TIME_BASE};
 use crate::upload::StreamingUploader;
 #[cfg(target_os = "windows")]
 use crate::upload::UploaderHandle;
@@ -6283,7 +6283,7 @@ async fn start_capture<R: Runtime>(
     _state: &Arc<Mutex<RecordingStateDto>>,
     _mode: crate::types::RecordingMode,
 ) -> Result<()> {
-    bail!(crate::capture::UNSUPPORTED)
+    bail!(crate::unsupported_on_this_platform("Capture"))
 }
 
 // ===========================================================================
@@ -8213,12 +8213,15 @@ mod cursor_sidecar_tests {
         CaptureViewport, CoordSpace, CursorEvent, CursorTrack, CursorTracker,
     };
     use crate::types::{
-        AudioOptionsDto, CaptureSourceDto, CaptureSourceMetadataDto, RecordingMode,
-        RecordingSourceTab, StudioRecordingDto, WebcamCaptureDto, WebcamLayoutDto,
+        AudioOptionsDto, CaptureSourceDto, CaptureSourceMetadataDto, RecordingSourceTab,
+        StudioRecordingDto, WebcamCaptureDto,
     };
+    #[cfg(target_os = "macos")]
+    use crate::types::{RecordingMode, WebcamLayoutDto};
     use crate::zoom_segments::{FocalCurvePoint, ZoomSegment};
-    use std::path::PathBuf;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    #[cfg(target_os = "macos")]
+    use std::{path::PathBuf, time::Instant};
 
     #[cfg(target_os = "macos")]
     #[test]

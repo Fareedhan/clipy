@@ -80,7 +80,7 @@ pub async fn pick_window_interactively(app: AppHandle) -> Result<Option<u32>, St
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = app;
-        Err(crate::capture::UNSUPPORTED.into())
+        Err(crate::unsupported_on_this_platform("Window selection"))
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]

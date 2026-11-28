@@ -1562,6 +1562,13 @@ pub(crate) fn set_ignore_cursor_events<R: tauri::Runtime>(
     window: &tauri::WebviewWindow<R>,
     ignore: bool,
 ) -> tauri::Result<()> {
+    // Tao enables click-through on the native GDK window. Our overlays can
+    // still be hidden and unrealized when this request reaches its event loop.
+    #[cfg(target_os = "linux")]
+    if ignore {
+        let message = crate::unsupported_on_this_platform("Click-through overlays");
+        return Err(anyhow::Error::msg(message).into());
+    }
     #[cfg(target_os = "macos")]
     let change = own_click_through::begin_change();
     let result = window.set_ignore_cursor_events(ignore);

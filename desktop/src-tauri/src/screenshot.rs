@@ -202,7 +202,7 @@ fn copy_image_to_clipboard(path: &std::path::Path) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = path;
-        Err(crate::capture::UNSUPPORTED.into())
+        Err(crate::unsupported_on_this_platform("Screenshot capture"))
     }
 }
 
@@ -304,7 +304,7 @@ async fn capture_to_file(
     _path: &std::path::Path,
     _display_id: Option<u32>,
 ) -> Result<(), String> {
-    Err(crate::capture::UNSUPPORTED.into())
+    Err(crate::unsupported_on_this_platform("Screenshot capture"))
 }
 
 /// Take a screenshot. The recorder popover hides for the capture so it is
@@ -1027,7 +1027,9 @@ pub fn reveal_screenshot(path: String) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = path;
-        Err("Unsupported platform".into())
+        Err(crate::unsupported_on_this_platform(
+            "Revealing a screenshot",
+        ))
     }
 }
 

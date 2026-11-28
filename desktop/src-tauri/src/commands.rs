@@ -333,7 +333,7 @@ pub fn check_desktop_permissions() -> Result<DesktopPermissionsDto, String> {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        Err(crate::capture::UNSUPPORTED.into())
+        Err(crate::unsupported_on_this_platform("Capture"))
     }
 }
 
@@ -398,7 +398,7 @@ pub async fn open_privacy_settings(pane: Option<String>) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = pane;
-        Err(crate::capture::UNSUPPORTED.into())
+        Err(crate::unsupported_on_this_platform("Capture"))
     }
 }
 
@@ -481,7 +481,7 @@ pub fn request_desktop_permission(permission: String) -> Result<bool, String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = permission;
-        Err(crate::capture::UNSUPPORTED.into())
+        Err(crate::unsupported_on_this_platform("Capture"))
     }
 }
 
@@ -533,7 +533,7 @@ pub async fn request_camera_permission() -> Result<(), String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        crate::capture::ensure_supported().map_err(String::from)
+        crate::capture::ensure_supported()
     }
 }
 
@@ -550,7 +550,7 @@ pub async fn list_webcam_devices() -> Result<Vec<WebcamDeviceDto>, String> {
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        Err(crate::capture::UNSUPPORTED.into())
+        Err(crate::unsupported_on_this_platform("Capture"))
     }
 }
 
@@ -3966,7 +3966,7 @@ pub async fn get_source_thumbnail(source: CaptureSourceDto) -> Result<Option<Str
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = source;
-        Err(crate::capture::UNSUPPORTED.into())
+        Err(crate::unsupported_on_this_platform("Capture"))
     }
 }
 
@@ -3986,7 +3986,7 @@ pub async fn list_capture_sources() -> Result<CaptureSourcesDto, String> {
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
-        Err(crate::capture::UNSUPPORTED.into())
+        Err(crate::unsupported_on_this_platform("Capture"))
     }
 }
 
@@ -4106,7 +4106,7 @@ pub async fn pick_window_at_click(app: AppHandle) -> Result<Option<u32>, String>
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = app;
-        Err(crate::capture::UNSUPPORTED.into())
+        Err(crate::unsupported_on_this_platform("Capture"))
     }
 }
 
@@ -4295,14 +4295,16 @@ pub async fn start_recording(
 /// `start_recording.audio.mic_device_id`.
 #[tauri::command]
 pub async fn list_audio_input_devices() -> Result<Vec<AudioDeviceDto>, String> {
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Err(crate::unsupported_on_this_platform("Audio capture"))
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     tokio::task::spawn_blocking(|| {
         #[cfg(target_os = "macos")]
         let rows = crate::capture::audio::list_input_devices();
         #[cfg(target_os = "windows")]
         let rows = crate::capture::windows::list_input_devices();
-        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-        let rows: anyhow::Result<Vec<(String, bool)>> =
-            Err(anyhow::anyhow!(crate::capture::UNSUPPORTED));
 
         rows.map(|rows| {
             rows.into_iter()
@@ -4361,7 +4363,7 @@ pub async fn check_microphone_input(
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (app, device_id);
-        Err(crate::capture::UNSUPPORTED.into())
+        Err(crate::unsupported_on_this_platform("Capture"))
     }
 }
 

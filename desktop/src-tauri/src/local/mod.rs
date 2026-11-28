@@ -20,13 +20,17 @@ pub mod settings;
 pub mod viewer;
 
 /// What the UI calls this machine.
-const DEVICE: &str = if cfg!(target_os = "windows") { "PC" } else { "Mac" };
-#[cfg(not(target_os = "windows"))]
+const DEVICE: &str = if cfg!(target_os = "macos") {
+    "Mac"
+} else {
+    "PC"
+};
+#[cfg(target_os = "macos")]
 const TRANSCRIBING_MESSAGE: &str = "Transcribing on this Mac in the background";
 #[cfg(target_os = "windows")]
 const TRANSCRIBING_MESSAGE: &str = "Waiting for the recording to finish, then transcribing through Clipy";
 /// The AREC's statement of what leaves the machine.
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 const EVIDENCE_BOUNDARY: &str = "Video, audio and screenshots stay on this Mac. Only the transcript, sampled interactions and capture geometry are eligible to be sent to Clipy for moment selection through OpenRouter.";
 #[cfg(target_os = "windows")]
 const EVIDENCE_BOUNDARY: &str = "Video and screenshots stay on this PC. A compressed copy of the audio is sent to Clipy for transcription. Clipy attempts to delete that copy after processing; interrupted uploads or failed deletions can leave it in object storage temporarily. The transcript, sampled interactions and capture geometry are eligible to be sent to Clipy for moment selection through OpenRouter.";
@@ -284,8 +288,12 @@ fn native(input: Value) -> Result<Value> {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let _ = input;
-        bail!(crate::capture::UNSUPPORTED)
+        let operation = match input["op"].as_str() {
+            Some("check") => "Capture",
+            Some("trash") => "Moving a recording to the trash",
+            _ => "Local recording processing",
+        };
+        bail!(crate::unsupported_on_this_platform(operation))
     }
 }
 
@@ -1000,7 +1008,7 @@ fn process<R: Runtime>(
     status(app, dir, "transcribing", &edition::transcribing_message(app))?;
     #[cfg(target_os = "windows")]
     local_edition_transcribe(app, dir, cancel, handle, &video, &mut transcript, &transcript_path)?;
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     transcribe_on_device(app, dir, cancel, &video, &mut transcript, &transcript_path)?;
     #[cfg(target_os = "macos")]
     transcribe_with_model(app, dir, cancel, &video, &mut transcript, &transcript_path)?;
@@ -1119,7 +1127,7 @@ fn process<R: Runtime>(
 
 /// macOS: Apple Speech on ten-second chunks while the recording grows, so the
 /// transcript is nearly done by the time Stop is pressed.
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn transcribe_on_device<R: Runtime>(
     app: &AppHandle<R>,
     dir: &Path,
@@ -1134,7 +1142,6 @@ fn transcribe_on_device<R: Runtime>(
     // `AVURLAsset` never sees fragments written after it was created, so the
     // asset cannot be cached and every ten-second chunk re-parses the whole
     // file twice.
-    #[cfg(target_os = "macos")]
     if live_stt::is_active() {
         let mut announced = 0;
         while !dir.join("metadata.json").exists() {
@@ -1303,7 +1310,7 @@ fn model_segments(segments: &[clipy_local_stt::Segment]) -> Vec<Value> {
 /// Apple Speech over ten-second ranges decoded out of the recording. Used when
 /// no live session produced the transcript: a retry after the fact, a take with
 /// the microphone off, or a Mac where the live session could not open.
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn transcribe_from_file<R: Runtime>(
     app: &AppHandle<R>,
     dir: &Path,
@@ -2322,7 +2329,9 @@ pub fn open_local_recording(app: AppHandle, id: String) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = dir;
-        Err("Local mode is available on macOS and Windows only".into())
+        Err(crate::unsupported_on_this_platform(
+            "Opening the recording folder",
+        ))
     }
 }
 
