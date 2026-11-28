@@ -49,7 +49,7 @@ export async function transcribeElevenLabs(
     if ((type === "word" || type === "spacing") && !token.text.trim()) {
       spacing += token.text;
     } else if (type === "word" && token.start != null && token.end != null) {
-      words.push({ start: token.start, end: token.end, text: token.text, separatorBefore: spacing });
+      words.push({ start: token.start, end: token.end, text: token.text, separatorBefore: spacing || undefined });
       spacing = "";
     }
   }

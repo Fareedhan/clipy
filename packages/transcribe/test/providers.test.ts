@@ -550,7 +550,7 @@ describe("elevenlabs", () => {
 
   it("keeps Mandarin spacing tokens inside a segment without timing the spaces or audio events", async () => {
     server = await fakeServer((_req, res) => json(res, {
-      language_code: "zho", text: "使用 D L。(音乐)好。",
+      language_code: "zho", text: "使用 D L。(音乐)打开GitHub Actions。",
       words: [
         { type: "word", text: "使", start: 0.1, end: 0.2 },
         { type: "word", text: "用", start: 0.2, end: 0.3 },
@@ -560,13 +560,15 @@ describe("elevenlabs", () => {
         { type: "word", text: "L。", start: 0.5, end: 0.7 },
         { type: "audio_event", text: "(音乐)", start: 0.7, end: 2 },
         { type: "spacing", text: " ", start: 0.7, end: 2 },
-        { type: "word", text: "好。", start: 2, end: 2.3 },
+        { type: "word", text: "打开", start: 2, end: 2.3 },
+        { type: "word", text: "GitHub", start: 2.3, end: 2.7 },
+        { type: "word", text: "Actions。", start: 2.7, end: 3 },
       ],
     }));
     const r = await transcribeElevenLabs(await audioInput(3), { apiKey: KEY, baseUrl: server.url });
     expect(r.segments).toEqual([
       { startMs: 100, endMs: 700, text: "使用 D L。" },
-      { startMs: 2000, endMs: 2300, text: "好。" },
+      { startMs: 2000, endMs: 3000, text: "打开GitHub Actions。" },
     ]);
   });
 
