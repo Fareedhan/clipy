@@ -62,32 +62,68 @@ const WORDS_WAIT: Duration = Duration::from_secs(6);
 const KEY_STORE: &str = "talk_key";
 const PASTE_STORE: &str = "talk_paste";
 
-/// Which key talks. Stored as its `as_str`.
+/// Which key talks. Stored as its `as_str`; set from Settings → Shortcuts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum TalkKey {
-    #[default]
     Off,
+    /// Either Option key, the default. Control was the default briefly but
+    /// clashed with Flare.
+    #[default]
+    Option,
+    RightOption,
+    /// Either Control key. Holding it during a take is also Flare.
+    Control,
     /// The Fn / Globe key.
     Fn,
-    /// Right Option. Left Option is left alone: it types accents.
-    RightOption,
+    RightShift,
+    /// F1 to F20, by number.
+    Function(u8),
 }
+
+const FUNCTION_NAMES: [&str; 20] = [
+    "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13", "f14",
+    "f15", "f16", "f17", "f18", "f19", "f20",
+];
+/// macOS virtual keycodes of F1 to F20.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const FUNCTION_KEYCODES: [u16; 20] = [
+    122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
+];
 
 impl TalkKey {
     pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "off" => Some(Self::Off),
-            "fn" => Some(Self::Fn),
+            "option" => Some(Self::Option),
             "right_option" => Some(Self::RightOption),
-            _ => None,
+            "control" => Some(Self::Control),
+            "fn" => Some(Self::Fn),
+            "right_shift" => Some(Self::RightShift),
+            other => FUNCTION_NAMES
+                .iter()
+                .position(|name| *name == other)
+                .map(|i| Self::Function(i as u8 + 1)),
         }
     }
 
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Off => "off",
-            Self::Fn => "fn",
+            Self::Option => "option",
             Self::RightOption => "right_option",
+            Self::Control => "control",
+            Self::Fn => "fn",
+            Self::RightShift => "right_shift",
+            Self::Function(n) => FUNCTION_NAMES[(n.clamp(1, 20) - 1) as usize],
+        }
+    }
+
+    /// The keycode of a function key, so it is not read as "another key".
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn keycode(self) -> Option<u16> {
+        match self {
+            Self::Function(n) => Some(FUNCTION_KEYCODES[(n.clamp(1, 20) - 1) as usize]),
+            _ => None,
         }
     }
 }
@@ -205,10 +241,10 @@ impl TalkTracker {
             (true, None) => {
                 self.down_since = Some(now_ms);
                 self.chorded = keys.other_key;
+                // Hands-free stops on a clean tap, decided at release: a
+                // longer press is the user holding Control to point (Flare).
                 if self.active == Some(TalkMode::HandsFree) {
-                    self.active = None;
-                    self.swallow = true;
-                    return Some(TalkAction::Stop);
+                    return None;
                 }
                 let double = self
                     .last_tap_up
@@ -225,6 +261,14 @@ impl TalkTracker {
             (true, Some(since)) => {
                 if keys.other_key {
                     self.chorded = true;
+                    // A key pressed while holding to talk means the hold was
+                    // a shortcut (Ctrl+C after a slow press): throw it away
+                    // rather than paste on release.
+                    if self.active == Some(TalkMode::Hold) {
+                        self.active = None;
+                        self.swallow = true;
+                        return Some(TalkAction::Cancel);
+                    }
                 }
                 if self.active.is_none()
                     && !self.chorded
@@ -250,6 +294,13 @@ impl TalkTracker {
                 if self.active == Some(TalkMode::Hold) {
                     self.active = None;
                     return Some(TalkAction::Stop);
+                }
+                if self.active == Some(TalkMode::HandsFree) {
+                    if !chorded && held < TAP_MAX_MS {
+                        self.active = None;
+                        return Some(TalkAction::Stop);
+                    }
+                    return None;
                 }
                 if self.active.is_none() && !chorded && held < TAP_MAX_MS {
                     self.last_tap_up = Some(now_ms);
@@ -326,6 +377,35 @@ pub fn set_talk_settings(
     store.save().map_err(|e| e.to_string())
 }
 
+/// Settings → Shortcuts: waits for the next key pressed on its own and saves
+/// it as the talk key. `None` when the capture was cancelled (Esc, a click,
+/// 15 seconds); `Err` names a key that cannot talk.
+#[tauri::command]
+pub async fn capture_talk_key(app: AppHandle) -> Result<Option<&'static str>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let captured = tauri::async_runtime::spawn_blocking(mac::capture_key)
+            .await
+            .map_err(|e| e.to_string())??;
+        let Some(key) = captured else {
+            return Ok(None);
+        };
+        set_talk_settings(app, Some(key.as_str().to_string()), None)?;
+        Ok(Some(key.as_str()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("Talk to your agent is available on Mac only for now".into())
+    }
+}
+
+#[tauri::command]
+pub fn cancel_talk_key_capture() {
+    #[cfg(target_os = "macos")]
+    mac::cancel_capture();
+}
+
 /// `AppleFnUsageType` from `com.apple.HIToolbox`: 0 do nothing, 1 change
 /// input source, 2 emoji and symbols, 3 start dictation.
 #[cfg(target_os = "macos")]
@@ -360,17 +440,80 @@ pub fn init(app: &AppHandle) {
     let _ = app;
 }
 
-/// The words of a take's transcript once it has settled, for the paste.
-/// Whether Right Option is down, from `CGEventSourceFlagsState`. The key state
-/// reports both Option keys as kVK_Option (58) and never kVK_RightOption (61);
-/// only the device-dependent flag (NX_DEVICERALTKEYMASK) tells them apart.
+// CGEventFlags: the generic modifier masks, and the device-dependent bits
+// (NX_DEVICE*KEYMASK) that tell left from right. CGEventSourceKeyState
+// reports both Option keys as 58, so sides come only from these flags.
+const SHIFT_FLAG: u64 = 0x0002_0000;
+const CONTROL_FLAG: u64 = 0x0004_0000;
+const OPTION_FLAG: u64 = 0x0008_0000;
+const COMMAND_FLAG: u64 = 0x0010_0000;
+const LEFT_SHIFT_BIT: u64 = 0x2;
+const RIGHT_SHIFT_BIT: u64 = 0x4;
+const LEFT_OPTION_BIT: u64 = 0x20;
+const RIGHT_OPTION_BIT: u64 = 0x40;
+
+/// For a modifier talk key: whether it is down, and whether another modifier
+/// is down with it, which makes the press a shortcut (Option+Shift, the
+/// Control+Shift pointer). Control stays free with every key but Control
+/// itself, so Flare can point during a take. Command is never a talk key:
+/// Flare ignores Control while Command is held. `None` for keys that are not
+/// modifiers.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn right_option_held(flags: u64) -> bool {
-    const OPTION_FLAG: u64 = 0x0008_0000;
-    const RIGHT_OPTION_DEVICE_FLAG: u64 = 0x40;
-    flags & OPTION_FLAG != 0 && flags & RIGHT_OPTION_DEVICE_FLAG != 0
+fn modifier_keys(key: TalkKey, flags: u64) -> Option<(bool, bool)> {
+    let has = |mask: u64| flags & mask != 0;
+    Some(match key {
+        TalkKey::Option => (has(OPTION_FLAG), has(SHIFT_FLAG | COMMAND_FLAG)),
+        TalkKey::RightOption => (
+            has(OPTION_FLAG) && has(RIGHT_OPTION_BIT),
+            has(SHIFT_FLAG | COMMAND_FLAG),
+        ),
+        TalkKey::Control => (has(CONTROL_FLAG), has(SHIFT_FLAG | OPTION_FLAG | COMMAND_FLAG)),
+        TalkKey::RightShift => (
+            has(SHIFT_FLAG) && has(RIGHT_SHIFT_BIT),
+            has(COMMAND_FLAG | OPTION_FLAG),
+        ),
+        TalkKey::Off | TalkKey::Fn | TalkKey::Function(_) => return None,
+    })
 }
 
+/// The talk key a single press stands for, from the flags and the keycodes
+/// held, for Settings → Shortcuts. `Err` names a key that cannot talk.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn captured_key(flags: u64, fn_down: bool, keys_down: &[u16]) -> Option<Result<TalkKey, ()>> {
+    const FN_FLAG: u64 = 0x0080_0000;
+    let has = |mask: u64| flags & mask != 0;
+    let modifiers = [
+        (has(OPTION_FLAG) && has(RIGHT_OPTION_BIT), Ok(TalkKey::RightOption)),
+        (has(OPTION_FLAG) && has(LEFT_OPTION_BIT), Ok(TalkKey::Option)),
+        (has(CONTROL_FLAG), Ok(TalkKey::Control)),
+        // Command never talks: Flare ignores Control while it is held.
+        (has(COMMAND_FLAG), Err(())),
+        (has(SHIFT_FLAG) && has(RIGHT_SHIFT_BIT), Ok(TalkKey::RightShift)),
+        (has(SHIFT_FLAG) && has(LEFT_SHIFT_BIT), Err(())),
+        (fn_down || has(FN_FLAG), Ok(TalkKey::Fn)),
+    ];
+    let mut held: Vec<Result<TalkKey, ()>> = modifiers
+        .into_iter()
+        .filter(|(down, _)| *down)
+        .map(|(_, key)| key)
+        .collect();
+    for code in keys_down {
+        held.push(
+            FUNCTION_KEYCODES
+                .iter()
+                .position(|c| c == code)
+                .map(|i| TalkKey::Function(i as u8 + 1))
+                .ok_or(()),
+        );
+    }
+    match held.len() {
+        0 => None,
+        1 => held.pop(),
+        _ => Some(Err(())),
+    }
+}
+
+/// The words of a take's transcript once it has settled, for the paste.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 async fn wait_for_words(dir: &Path) -> Option<String> {
     let deadline = std::time::Instant::now() + WORDS_WAIT;
@@ -490,39 +633,110 @@ mod mac {
         }
     }
 
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceKeyState(state_id: u32, key: u16) -> bool;
+        fn CGEventSourceFlagsState(state_id: u32) -> u64;
+    }
+
+    const FN_FLAG: u64 = 0x0080_0000;
+    const KVK_FUNCTION: u16 = 0x3F;
+    const KVK_ESCAPE: u16 = 0x35;
+
+    // kCGEventSourceStateCombinedSessionState = 0.
+    fn down(code: u16) -> bool {
+        unsafe { CGEventSourceKeyState(0, code) }
+    }
+
+    fn flags() -> u64 {
+        unsafe { CGEventSourceFlagsState(0) }
+    }
+
     fn read_keys(key: TalkKey) -> TalkKeys {
-        #[link(name = "CoreGraphics", kind = "framework")]
-        extern "C" {
-            fn CGEventSourceKeyState(state_id: u32, key: u16) -> bool;
-            fn CGEventSourceFlagsState(state_id: u32) -> u64;
-        }
-        // kCGEventFlagMaskSecondaryFn.
-        const FN_FLAG: u64 = 0x0080_0000;
-        const KVK_FUNCTION: u16 = 0x3F;
-        const KVK_ESCAPE: u16 = 0x35;
-        // kCGEventSourceStateCombinedSessionState = 0.
-        let down = |code: u16| unsafe { CGEventSourceKeyState(0, code) };
-        let trigger = match key {
-            TalkKey::Off => false,
-            TalkKey::Fn => {
-                down(KVK_FUNCTION) || unsafe { CGEventSourceFlagsState(0) } & FN_FLAG != 0
-            }
-            TalkKey::RightOption => right_option_held(unsafe { CGEventSourceFlagsState(0) }),
+        let flags = flags();
+        let (trigger, chord) = match key {
+            TalkKey::Off => (false, false),
+            TalkKey::Fn => (down(KVK_FUNCTION) || flags & FN_FLAG != 0, false),
+            TalkKey::Function(_) => (key.keycode().is_some_and(down), false),
+            modifier => modifier_keys(modifier, flags).unwrap_or((false, false)),
         };
         if !trigger && SESSION.lock().is_none() {
             return TalkKeys::default();
         }
         // Virtual keycodes 54-63 are the modifiers (Command, Shift, Caps Lock,
-        // Option, Control, Fn); Control is how Flare points, so modifiers
-        // never make the press a shortcut.
-        let other_key = (0..128u16)
-            .filter(|code| !(54..=63).contains(code) && *code != KVK_ESCAPE)
-            .any(down);
+        // Option, Control, Fn); which modifiers make a shortcut is the
+        // talk key's own rule (`modifier_keys`).
+        let own = key.keycode();
+        let other_key = chord
+            || (0..128u16)
+                .filter(|code| !(54..=63).contains(code) && *code != KVK_ESCAPE && Some(*code) != own)
+                .any(down);
         TalkKeys {
             trigger,
             other_key,
             escape: down(KVK_ESCAPE),
         }
+    }
+
+    /// True while Settings records a new talk key, so pressing it there does
+    /// not start a take.
+    pub(super) static CAPTURING: AtomicBool = AtomicBool::new(false);
+    static CAPTURE_CANCEL: AtomicBool = AtomicBool::new(false);
+
+    /// Waits for one key to be pressed and released on its own, and returns
+    /// it. `Ok(None)`: Esc, a cancel, or nothing within 15 seconds.
+    pub(super) fn capture_key() -> Result<Option<TalkKey>, String> {
+        CAPTURE_CANCEL.store(false, Ordering::SeqCst);
+        CAPTURING.store(true, Ordering::SeqCst);
+        let result = (|| {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            // Wait for anything still held from the click to be let go.
+            let all_up = || flags() & (SHIFT_FLAG | CONTROL_FLAG | OPTION_FLAG | COMMAND_FLAG | FN_FLAG) == 0
+                && !(0..128u16).any(down);
+            while !all_up() {
+                if Instant::now() > deadline {
+                    return Ok(None);
+                }
+                std::thread::sleep(POLL);
+            }
+            let mut seen: Option<Result<TalkKey, ()>> = None;
+            loop {
+                if CAPTURE_CANCEL.load(Ordering::SeqCst) || Instant::now() > deadline {
+                    return Ok(None);
+                }
+                if down(KVK_ESCAPE) {
+                    return Ok(None);
+                }
+                let keys: Vec<u16> = (0..128u16)
+                    .filter(|code| !(54..=63).contains(code))
+                    .filter(|code| down(*code))
+                    .collect();
+                match captured_key(flags(), down(KVK_FUNCTION), &keys) {
+                    Some(now) => {
+                        seen = match (seen, now) {
+                            (None, now) => Some(now),
+                            (Some(Ok(a)), Ok(b)) if a == b => Some(Ok(a)),
+                            // Two keys together: a combination, not one key.
+                            _ => Some(Err(())),
+                        };
+                    }
+                    None => {
+                        if let Some(pressed) = seen {
+                            return pressed
+                                .map(Some)
+                                .map_err(|()| crate::i18n::t("errors.talkKeyUnsupported"));
+                        }
+                    }
+                }
+                std::thread::sleep(POLL);
+            }
+        })();
+        CAPTURING.store(false, Ordering::SeqCst);
+        result
+    }
+
+    pub(super) fn cancel_capture() {
+        CAPTURE_CANCEL.store(true, Ordering::SeqCst);
     }
 
     fn run(app: AppHandle) {
@@ -536,7 +750,7 @@ mod mac {
                 key = talk_key(&app);
                 key_read_at = Some(Instant::now());
             }
-            if key == TalkKey::Off && SESSION.lock().is_none() {
+            if (key == TalkKey::Off || CAPTURING.load(Ordering::SeqCst)) && SESSION.lock().is_none() {
                 tracker = TalkTracker::default();
                 std::thread::sleep(POLL_OFF);
                 continue;
@@ -976,19 +1190,127 @@ mod tests {
     }
 
     #[test]
-    fn right_option_is_told_apart_from_left_by_the_device_flag() {
-        // Flags read on a MacBook Pro keyboard, 2026-11-28.
-        assert!(right_option_held(0x80140));
-        assert!(!right_option_held(0x80120));
-        assert!(!right_option_held(0x100));
-        assert!(!right_option_held(0x40));
+    fn option_sides_come_from_the_device_flags() {
+        // Flags read on a MacBook Pro keyboard, 2026-11-28: Right Option
+        // 0x80140, left Option 0x80120.
+        assert_eq!(modifier_keys(TalkKey::RightOption, 0x80140), Some((true, false)));
+        assert_eq!(modifier_keys(TalkKey::RightOption, 0x80120), Some((false, false)));
+        assert_eq!(modifier_keys(TalkKey::Option, 0x80120), Some((true, false)));
+        assert_eq!(modifier_keys(TalkKey::Option, 0x80140), Some((true, false)));
+        assert_eq!(modifier_keys(TalkKey::Option, 0x100), Some((false, false)));
+    }
+
+    #[test]
+    fn another_modifier_makes_the_press_a_shortcut() {
+        // Option with Shift or Command is a shortcut; with Control it is
+        // Flare pointing during the take.
+        assert_eq!(modifier_keys(TalkKey::Option, 0xA0120), Some((true, true)));
+        assert_eq!(modifier_keys(TalkKey::Option, 0x180128), Some((true, true)));
+        assert_eq!(modifier_keys(TalkKey::Option, 0xC0121), Some((true, false)));
+        // Control+Shift is the pointer outside a recording.
+        assert_eq!(modifier_keys(TalkKey::Control, 0x60103), Some((true, true)));
+        assert_eq!(modifier_keys(TalkKey::Control, 0x40101), Some((true, false)));
+        // Control points during a Right Shift take.
+        assert_eq!(modifier_keys(TalkKey::RightShift, 0x60105), Some((true, false)));
+        assert_eq!(modifier_keys(TalkKey::RightShift, 0x120104), Some((true, true)));
+        assert_eq!(modifier_keys(TalkKey::Fn, 0x800100), None);
+    }
+
+    #[test]
+    fn a_single_key_press_is_captured_by_name() {
+        assert_eq!(captured_key(0x80120, false, &[]), Some(Ok(TalkKey::Option)));
+        assert_eq!(captured_key(0x80140, false, &[]), Some(Ok(TalkKey::RightOption)));
+        assert_eq!(captured_key(0x40101, false, &[]), Some(Ok(TalkKey::Control)));
+        assert_eq!(captured_key(0x100110, false, &[]), Some(Err(())));
+        assert_eq!(captured_key(0x20104, false, &[]), Some(Ok(TalkKey::RightShift)));
+        assert_eq!(captured_key(0x800100, false, &[]), Some(Ok(TalkKey::Fn)));
+        assert_eq!(captured_key(0x100, false, &[96]), Some(Ok(TalkKey::Function(5))));
+        assert_eq!(captured_key(0x100, false, &[]), None);
+    }
+
+    #[test]
+    fn letters_combinations_and_left_command_are_refused() {
+        // A letter.
+        assert_eq!(captured_key(0x100, false, &[0]), Some(Err(())));
+        // Option+A.
+        assert_eq!(captured_key(0x80120, false, &[0]), Some(Err(())));
+        // Left Command and left Shift alone.
+        assert_eq!(captured_key(0x100108, false, &[]), Some(Err(())));
+        assert_eq!(captured_key(0x20102, false, &[]), Some(Err(())));
+    }
+
+    fn run_with_chords(steps: &[(bool, bool, u64)]) -> Vec<TalkAction> {
+        let mut tracker = TalkTracker::default();
+        steps
+            .iter()
+            .filter_map(|&(trigger, other_key, at)| {
+                tracker.update(
+                    TalkKeys {
+                        trigger,
+                        other_key,
+                        ..TalkKeys::default()
+                    },
+                    at,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn holding_the_key_during_hands_free_points_and_only_a_tap_stops() {
+        assert_eq!(
+            run(&[
+                (true, 0),
+                (false, 120),
+                (true, 300),
+                (false, 400),
+                // Held for two seconds to point (Flare): the take goes on.
+                (true, 2_000),
+                (true, 4_000),
+                (false, 4_100),
+                // A quick tap ends it.
+                (true, 6_000),
+                (false, 6_100),
+            ]),
+            vec![TalkAction::Start(TalkMode::HandsFree), TalkAction::Stop]
+        );
+    }
+
+    #[test]
+    fn a_key_pressed_while_holding_to_talk_cancels_the_take() {
+        assert_eq!(
+            run_with_chords(&[
+                (true, false, 0),
+                (true, false, 400),
+                // Ctrl+C after a slow press.
+                (true, true, 900),
+                (true, false, 1_000),
+                (false, false, 1_100),
+            ]),
+            vec![TalkAction::Start(TalkMode::Hold), TalkAction::Cancel]
+        );
+    }
+
+    #[test]
+    fn option_is_the_default_talk_key() {
+        assert_eq!(TalkKey::default(), TalkKey::Option);
     }
 
     #[test]
     fn settings_round_trip() {
-        for key in [TalkKey::Off, TalkKey::Fn, TalkKey::RightOption] {
+        for key in [
+            TalkKey::Off,
+            TalkKey::Option,
+            TalkKey::RightOption,
+            TalkKey::Control,
+            TalkKey::Fn,
+            TalkKey::RightShift,
+            TalkKey::Function(1),
+            TalkKey::Function(20),
+        ] {
             assert_eq!(TalkKey::parse(key.as_str()), Some(key));
         }
+        assert_eq!(TalkKey::parse("f21"), None);
         for style in [
             PasteStyle::WordsAndPath,
             PasteStyle::Path,
@@ -996,6 +1318,5 @@ mod tests {
         ] {
             assert_eq!(PasteStyle::parse(style.as_str()), Some(style));
         }
-        assert_eq!(TalkKey::parse("right_command"), None);
     }
 }

@@ -10,7 +10,10 @@ mod edition;
 /// macOS live transcription: microphone PCM straight from the capture pump.
 #[cfg(target_os = "macos")]
 pub mod live_stt;
-#[cfg(any(target_os = "windows", test))]
+/// FFmpeg reads. On macOS only `extract_pcm` is used, for a downloaded
+/// transcription model.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+#[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
 mod media;
 /// Local edition: the settings commands of `settings-api.ts`.
 pub mod settings;
@@ -999,6 +1002,19 @@ fn process<R: Runtime>(
     local_edition_transcribe(app, dir, cancel, handle, &video, &mut transcript, &transcript_path)?;
     #[cfg(not(target_os = "windows"))]
     transcribe_on_device(app, dir, cancel, &video, &mut transcript, &transcript_path)?;
+    #[cfg(target_os = "macos")]
+    transcribe_with_model(app, dir, cancel, &video, &mut transcript, &transcript_path)?;
+    // The dictionary's spelling pass, before the status leaves "transcribing"
+    // (a talk take pastes the words as soon as it does). Agent narration is
+    // never rewritten: on a retry the reloaded transcript already holds it,
+    // and `merge_narration` deduplicates by exact text.
+    let corrected = crate::transcription_dictionary::correct_segments(
+        &mut transcript.segments,
+        |text| text.starts_with(NARRATION_PREFIX),
+    );
+    if corrected > 0 {
+        tracing::info!(segments = corrected, "transcription dictionary corrected spellings");
+    }
     write_json(&transcript_path, &transcript)?;
     let metadata: Value = serde_json::from_slice(&std::fs::read(dir.join("metadata.json"))?)?;
     let duration = metadata["duration_ms"]
@@ -1180,6 +1196,110 @@ fn transcribe_on_device<R: Runtime>(
     transcribe_from_file(app, dir, cancel, video, transcript, transcript_path)
 }
 
+/// When a downloaded model is chosen in Settings, it transcribes the sealed
+/// take again and its text replaces Apple Speech's. Any failure keeps Apple's
+/// transcript; only a cancel stops processing.
+#[cfg(target_os = "macos")]
+fn transcribe_with_model<R: Runtime>(
+    app: &AppHandle<R>,
+    dir: &Path,
+    cancel: &AtomicBool,
+    video: &Path,
+    transcript: &mut Transcript,
+    transcript_path: &Path,
+) -> Result<()> {
+    let Some(model) = crate::transcription_models::chosen_model(app) else {
+        return Ok(());
+    };
+    while !dir.join("metadata.json").exists() {
+        if cancel.load(Ordering::SeqCst) {
+            bail!("Local processing cancelled. Saved files remain on this {DEVICE}.");
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    status(
+        app,
+        dir,
+        "transcribing",
+        &format!("Transcribing on this {DEVICE} with {}", model.spec().label),
+    )?;
+    let pcm = match media::extract_pcm(video, &dir.join("cancelled")) {
+        Ok(Some(pcm)) => pcm,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            tracing::warn!(model = model.as_str(), "model transcription skipped, audio unreadable: {error:#}");
+            return Ok(());
+        }
+    };
+    let started = std::time::Instant::now();
+    match crate::transcription_models::transcribe(model, &pcm, cancel) {
+        Ok(result) if !result.segments.is_empty() => {
+            tracing::info!(
+                model = model.as_str(),
+                audio_seconds = pcm.len() as f64 / 16_000.0,
+                took_ms = started.elapsed().as_millis() as u64,
+                "model transcript replaced Apple Speech"
+            );
+            let (segments, gaps) = merge_model_transcript(&transcript.segments, &result);
+            transcript.segments = segments;
+            transcript.gaps = gaps;
+            write_json(transcript_path, transcript)
+        }
+        Ok(_) => Ok(()),
+        Err(_) if cancel.load(Ordering::SeqCst) => {
+            bail!("Local processing cancelled. Saved files remain on this {DEVICE}.")
+        }
+        Err(error) => {
+            tracing::warn!(model = model.as_str(), "model transcription failed, keeping Apple Speech: {error}");
+            Ok(())
+        }
+    }
+}
+
+/// The model's segments, plus Apple's wherever the model reports a gap (a
+/// piece it could not transcribe), so a partial failure never loses text
+/// Apple already had. A gap note stays only where Apple had nothing either.
+#[cfg(target_os = "macos")]
+fn merge_model_transcript(
+    apple: &[Value],
+    model: &clipy_local_stt::Transcript,
+) -> (Vec<Value>, Vec<String>) {
+    let ms = |segment: &Value, key: &str| segment[key].as_u64().unwrap_or(0);
+    let mut segments = model_segments(&model.segments);
+    let mut gaps = Vec::new();
+    for gap in &model.gaps {
+        let kept: Vec<Value> = apple
+            .iter()
+            .filter(|segment| {
+                let middle = (ms(segment, "startMs") + ms(segment, "endMs")) / 2;
+                (gap.start_ms..gap.end_ms).contains(&middle)
+            })
+            .cloned()
+            .collect();
+        if kept.is_empty() {
+            gaps.push(format!("{} ms: {}", gap.start_ms, gap.reason));
+        }
+        segments.extend(kept);
+    }
+    segments.sort_by_key(|segment| ms(segment, "startMs"));
+    (segments, gaps)
+}
+
+#[cfg(target_os = "macos")]
+fn model_segments(segments: &[clipy_local_stt::Segment]) -> Vec<Value> {
+    segments
+        .iter()
+        .filter(|segment| !segment.text.trim().is_empty())
+        .map(|segment| {
+            json!({
+                "startMs": segment.start_ms,
+                "endMs": segment.end_ms.max(segment.start_ms),
+                "text": segment.text.trim(),
+            })
+        })
+        .collect()
+}
+
 /// Apple Speech over ten-second ranges decoded out of the recording. Used when
 /// no live session produced the transcript: a retry after the fact, a take with
 /// the microphone off, or a Mac where the live session could not open.
@@ -1221,7 +1341,8 @@ fn transcribe_from_file<R: Runtime>(
                 .join("audio")
                 .join(format!("{:012}.wav", transcript.through_ms));
             let chunk = native(json!({"op":"transcribe", "video":video, "audio":audio,
-                "start":transcript.through_ms as f64 / 1000.0, "duration":length as f64 / 1000.0, "cancel":dir.join("cancelled")}))?;
+                "start":transcript.through_ms as f64 / 1000.0, "duration":length as f64 / 1000.0, "cancel":dir.join("cancelled"),
+                "contextualStrings":crate::transcription_dictionary::contextual_strings()}))?;
             if let Some(segments) = chunk["segments"].as_array() {
                 transcript.segments.extend(segments.clone());
             }
@@ -3505,5 +3626,84 @@ mod tests {
             "Local native artifact: {}",
             dir.join("recording.arec").display()
         );
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod model_transcription_tests {
+    use super::*;
+    use clipy_local_stt::{download_model, CancelToken, Gap, LocalModelId, Segment};
+
+    #[test]
+    fn apple_text_survives_where_the_model_failed_a_piece() {
+        let apple = vec![
+            json!({"startMs": 1_000, "endMs": 3_000, "text": "apple first"}),
+            json!({"startMs": 200_000, "endMs": 202_000, "text": "apple middle"}),
+            json!({"startMs": 400_000, "endMs": 401_000, "text": "apple last"}),
+        ];
+        let model = clipy_local_stt::Transcript {
+            segments: vec![
+                Segment { start_ms: 1_000, end_ms: 3_000, text: "model first".into() },
+                Segment { start_ms: 400_000, end_ms: 401_000, text: "model last".into() },
+            ],
+            engine: "local:english-fast".into(),
+            language: None,
+            gaps: vec![
+                Gap { start_ms: 180_000, end_ms: 360_000, reason: "the local model could not transcribe this part".into() },
+                Gap { start_ms: 500_000, end_ms: 600_000, reason: "the local model could not transcribe this part".into() },
+            ],
+        };
+        let (segments, gaps) = merge_model_transcript(&apple, &model);
+        let texts: Vec<&str> = segments.iter().map(|s| s["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["model first", "apple middle", "model last"]);
+        assert_eq!(gaps, ["500000 ms: the local model could not transcribe this part"]);
+    }
+
+    #[test]
+    fn model_segments_trim_and_drop_empty_text() {
+        let segments = model_segments(&[
+            Segment { start_ms: 500, end_ms: 1_200, text: " hello there ".into() },
+            Segment { start_ms: 1_300, end_ms: 1_250, text: "  ".into() },
+            Segment { start_ms: 2_000, end_ms: 1_900, text: "tail".into() },
+        ]);
+        assert_eq!(
+            segments,
+            vec![
+                json!({"startMs": 500, "endMs": 1_200, "text": "hello there"}),
+                json!({"startMs": 2_000, "endMs": 2_000, "text": "tail"}),
+            ]
+        );
+    }
+
+    /// Downloads a model into the shared model folder and transcribes a
+    /// recording with speech in it. Run by hand:
+    /// `CLIPY_STT_AUDIO=/path/to/speech.m4a pnpm test:rust --lib downloaded_model -- --ignored --nocapture`
+    /// (`CLIPY_STT_MODEL=multilingual` for Whisper).
+    #[test]
+    #[ignore]
+    fn downloaded_model_transcribes_the_sample_recording() {
+        let model = std::env::var("CLIPY_STT_MODEL")
+            .ok()
+            .and_then(|id| LocalModelId::parse(&id))
+            .unwrap_or(LocalModelId::EnglishFast);
+        download_model(model, None, &mut |_| {}, &CancelToken::new()).expect("download");
+        let video = std::env::var_os("CLIPY_STT_AUDIO")
+            .map(PathBuf::from)
+            .expect("set CLIPY_STT_AUDIO to a recording with speech");
+        let cancel_flag = tempfile::tempdir().unwrap();
+        let pcm = media::extract_pcm(&video, &cancel_flag.path().join("cancelled"))
+            .unwrap()
+            .expect("sample has audio");
+        let started = std::time::Instant::now();
+        let result = crate::transcription_models::transcribe(model, &pcm, &AtomicBool::new(false))
+            .expect("transcribe");
+        let segments = model_segments(&result.segments);
+        println!(
+            "{:.1}s of audio in {} ms: {}",
+            pcm.len() as f64 / 16_000.0,
+            started.elapsed().as_millis(),
+            serde_json::to_string_pretty(&segments).unwrap()
+        );
+        assert!(!segments.is_empty(), "the sample has speech");
     }
 }
