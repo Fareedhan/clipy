@@ -122,7 +122,7 @@ export async function runInPieces(
   const skip = await piecesWithoutSpeech(input, plan, "invents");
   const pieces: Array<{ plan: (typeof plan)[number]; segments: RelativeSegment[] }> = [];
   const gaps: TranscriptGap[] = [];
-  let language: string | undefined;
+  const languageCounts = new Map<string, number>();
   for (const [i, p] of plan.entries()) {
     throwIfAborted(input.signal);
     if (skip.has(p.index)) {
@@ -133,9 +133,19 @@ export async function runInPieces(
     const wav =
       plan.length === 1 ? await readFile(input.wavPath) : await readWavSlice(input.wavPath, input.info, p.extractStartSec, p.extractDurSec);
     const out = await run(wav, p.extractDurSec);
-    language ??= out.language;
+    if (out.language !== undefined) {
+      languageCounts.set(out.language, (languageCounts.get(out.language) ?? 0) + 1);
+    }
     pieces.push({ plan: p, segments: out.segments });
     input.onProgress?.((i + 1) / plan.length);
+  }
+  let language: string | undefined;
+  let maxCount = 0;
+  for (const [candidate, count] of languageCounts) {
+    if (count > maxCount) {
+      language = candidate;
+      maxCount = count;
+    }
   }
   return { segments: mergePieces(pieces), language, gaps };
 }
