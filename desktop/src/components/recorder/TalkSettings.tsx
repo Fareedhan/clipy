@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslations } from "use-intl";
-import { getTalkSettings, setTalkSettings, type TalkKey, type TalkPaste, type TalkSettingsDto } from "../../lib/bridge";
+import {
+  getTalkSettings,
+  setTalkSettings,
+  TALK_KEY_CHANGED,
+  type TalkPaste,
+  type TalkSettingsDto,
+} from "../../lib/bridge";
 import { InlineSelect, SectionTitle, SettingRow } from "./ui";
 
-const KEYS: TalkKey[] = ["off", "fn", "right_option"];
 const PASTES: TalkPaste[] = ["words_and_path", "path", "words"];
 
 /**
- * Talk to your agent: which key starts a talk take and what is pasted when it
- * ends. Rendered only where the app supports it (macOS for now).
+ * Talk to your agent: what is pasted when a take ends, and warnings for the
+ * chosen key. The key itself is set under Shortcuts. Rendered only where the
+ * app supports it (macOS for now).
  */
 export function TalkSettings() {
   const t = useTranslations("desktop.settings.talk");
@@ -21,17 +27,22 @@ export function TalkSettings() {
       .catch((err) => setError(String(err)));
   }, []);
   useEffect(refresh, [refresh]);
-  // The Fn setting can change in System Settings while this is open.
+  // The Fn setting can change in System Settings while this is open, and the
+  // key itself changes under Shortcuts.
   useEffect(() => {
     window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
+    window.addEventListener(TALK_KEY_CHANGED, refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener(TALK_KEY_CHANGED, refresh);
+    };
   }, [refresh]);
 
-  const save = useCallback(
-    async (change: { key?: TalkKey; paste?: TalkPaste }) => {
+  const savePaste = useCallback(
+    async (paste: TalkPaste) => {
       setError(null);
       try {
-        await setTalkSettings(change);
+        await setTalkSettings({ paste });
         refresh();
       } catch (err) {
         setError(String(err));
@@ -47,19 +58,10 @@ export function TalkSettings() {
     <>
       <SectionTitle>{t("title")}</SectionTitle>
       <p className="px-5 pb-1 text-[12px] leading-snug text-ink-secondary">{t("intro")}</p>
-      <SettingRow
-        title={t("key.title")}
-        subtitle={t("key.subtitle")}
-        trailing={
-          <InlineSelect<TalkKey>
-            value={settings.key}
-            ariaLabel={t("key.title")}
-            items={KEYS.map((key) => ({ value: key, label: t(`key.options.${key}`) }))}
-            onChange={(key) => void save({ key })}
-          />
-        }
-      />
       {fnClash && <p className="px-5 pt-2 text-[12px] leading-snug text-flash-600">{t("fnClash")}</p>}
+      {settings.key === "control" && (
+        <p className="px-5 pt-2 text-[12px] leading-snug text-ink-secondary">{t("controlHint")}</p>
+      )}
       <SettingRow
         title={t("paste.title")}
         subtitle={t(`paste.hints.${settings.paste}`)}
@@ -69,7 +71,7 @@ export function TalkSettings() {
             value={settings.paste}
             ariaLabel={t("paste.title")}
             items={PASTES.map((paste) => ({ value: paste, label: t(`paste.options.${paste}`) }))}
-            onChange={(paste) => void save({ paste })}
+            onChange={(paste) => void savePaste(paste)}
           />
         }
       />

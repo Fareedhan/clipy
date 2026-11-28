@@ -99,6 +99,11 @@ mod pointer;
 // the Local AREC path are pasted where you were typing.
 mod talk;
 
+// Settings → Transcription: Apple Speech or a downloaded open-source model.
+mod transcription_models;
+// Settings → Transcription → Dictionary: words local transcripts spell right.
+mod transcription_dictionary;
+
 // Agent bridge — local AI agents (Claude Code via @clipy/cli) trigger real
 // recordings through a Unix-socket control surface. See agent_bridge.rs for
 // the security model (UDS + token + consent dialog + max-duration rail).
@@ -258,6 +263,14 @@ pub fn run() {
             clipboard_history::get_clipboard_history_enabled,
             talk::get_talk_settings,
             talk::set_talk_settings,
+            talk::capture_talk_key,
+            talk::cancel_talk_key_capture,
+            transcription_models::get_transcription_settings,
+            transcription_models::set_transcription_engine,
+            transcription_models::download_transcription_model,
+            transcription_models::cancel_transcription_model_download,
+            transcription_dictionary::get_transcription_dictionary,
+            transcription_dictionary::set_transcription_dictionary,
             clipboard_history::get_clipboard_key_clash,
             clipboard_history::set_clipboard_history_enabled,
             notes_window::hide_notes_window,
@@ -479,6 +492,7 @@ pub fn run() {
             whats_new::init(app.handle());
             pointer::init(app.handle());
             talk::init(app.handle());
+            transcription_dictionary::init(app.handle());
             recorder_actions::init(app.handle(), &saved_hotkey);
 
             // Register clipy:// with the OS at runtime.
@@ -660,7 +674,10 @@ fn init_main_window_recording_visibility(app: tauri::AppHandle) {
             // ticker fires ~4x a second, so this is also the backstop that
             // closes any window that slipped back on screen mid-take.
             if !hidden_by_us.swap(true, Ordering::SeqCst) {
-                was_visible.store(window.is_visible().unwrap_or(false), Ordering::SeqCst);
+                // A talk take works like dictation: it never brings the
+                // popover back, so the paste lands where the user was typing.
+                let restore = window.is_visible().unwrap_or(false) && !talk::take_in_progress();
+                was_visible.store(restore, Ordering::SeqCst);
             }
             if window.is_visible().unwrap_or(false) {
                 tray::dismiss_main(&app_for_listener);
