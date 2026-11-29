@@ -83,6 +83,25 @@ skip when it is unavailable; pure and stub-server tests still run. Set
 `CLIPY_FFMPEG` to the full path of a custom ffmpeg executable to use it for
 both test fixtures and transcription. The other package tests run anywhere.
 
+To check that the transcription audio tests can see FFmpeg, run this from the
+repository root:
+
+```bash
+pnpm --filter @clipy/transcribe test test/audio.test.ts
+```
+
+If Vitest reports skipped tests in this file, check that `ffmpeg -version`
+works in the same shell. If FFmpeg is installed outside `PATH`, rerun with
+its full path (macOS or Linux):
+
+```bash
+CLIPY_FFMPEG="/absolute/path/to/ffmpeg" pnpm --filter @clipy/transcribe test test/audio.test.ts
+```
+
+In PowerShell, set `$env:CLIPY_FFMPEG = 'C:\path\to\ffmpeg.exe'` before running
+the test command. The unreadable-file test still skips on Windows and when
+running as root, since it relies on Unix file permissions.
+
 `packages/moments/src/generated/` is generated from the code the hosted
 Clipy uses, so both pick moments the same way. Propose changes to it in a
 pull request as usual; a maintainer applies the change at its source so the
