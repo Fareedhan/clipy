@@ -74,6 +74,16 @@ describe("findExecutable on Windows", () => {
     expect(findExecutable("ffmpeg", "win32", { PATH: dir })).toBe(ffmpeg);
   });
 
+  it("resolves FFmpeg and FFprobe from a quoted Windows PATH entry", () => {
+    const dir = join(tempDir(), "Program Files");
+    mkdirSync(dir);
+    const ffmpeg = stub(dir, "ffmpeg.exe");
+    const ffprobe = stub(dir, "ffprobe.exe");
+    const env = { PATH: `"";${tempDir()};"${dir}"`, PATHEXT: ".exe" };
+    expect(ffmpegPath("win32", env)).toBe(ffmpeg);
+    expect(ffprobePath("win32", env)).toBe(ffprobe);
+  });
+
   it("honours PATHEXT and does not double an extension already there", () => {
     const withCmd = tempDir();
     const cmd = stub(withCmd, "tool.CMD");
