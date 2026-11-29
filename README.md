@@ -100,7 +100,7 @@ clipy context import "https://www.youtube.com/watch?v=<id>"
 ```
 
 The last line writes a folder with `recording.arec`. Hand that file to any
-agent that reads files, or attach it in ChatGPT, Claude or Gemini.
+agent that reads files, or attach it in ChatGPT, Claude or Gemini along with its referenced screenshots and video.
 
 ## How it works
 
