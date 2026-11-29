@@ -152,6 +152,14 @@ describe("helper scripts", () => {
     expect(windowsPointerScript(50)).toContain("SetProcessDPIAware");
   });
 
+  it("remaps swapped primary/secondary mouse buttons via SM_SWAPBUTTON on Windows", () => {
+    const script = windowsPointerScript(50);
+    expect(script).toContain("GetSystemMetrics(int nIndex)");
+    expect(script).toContain("GetSystemMetrics(23)");
+    expect(script).toMatch(/if \(\$swapped\)\s*\{\s*2\s*\}\s*else\s*\{\s*1\s*\}/);
+    expect(script).toMatch(/if \(\$swapped\)\s*\{\s*1\s*\}\s*else\s*\{\s*2\s*\}/);
+  });
+
   it("prints the shared line protocol on every OS", () => {
     for (const script of [LINUX_POINTER_SCRIPT, MAC_POINTER_SCRIPT, windowsPointerScript(50)]) {
       expect(script).toMatch(/["']P /);
