@@ -374,6 +374,7 @@
         "remove": "Remove",
         "removeLabel": "Remove {word}",
         "soundsLikeList": "Replaces {spellings}",
+        "unusable": "Not applied to transcripts: {spellings}. Words that start or end with punctuation can't be matched safely.",
         "overAppleLimit": "Apple listens for the first {limit} words. Every word still gets the spelling fix.",
         "full": "The dictionary holds up to {max} words."
       }

@@ -1518,6 +1518,8 @@ export interface TranscriptionDictionaryDto {
   maxEntries: number;
   /** How many words Apple Speech is given; the rest still get the spelling fix. */
   appleLimit: number;
+  /** Words and spellings that start or end with punctuation: saved, but they never fix a transcript. */
+  unusable: string[];
 }
 
 export function getTranscriptionDictionary(): Promise<TranscriptionDictionaryDto> {
