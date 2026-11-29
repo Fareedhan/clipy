@@ -42,7 +42,11 @@ export interface CaptureOptions {
   maxSeconds?: number;
   /** Draw the cursor in the recorded video. Default: true. */
   cursor?: boolean;
-  /** false (default), true (default device) or a device name. */
+  /**
+   * false (default), true (default device) or a device name. A name matches
+   * exactly first, then as part of a device name. On macOS a number such as
+   * "1" also selects the avfoundation audio device at that index.
+   */
   microphone?: boolean | string;
   /** Linux only, e.g. ":99". Default: $DISPLAY. */
   xDisplay?: string;
