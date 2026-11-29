@@ -493,6 +493,23 @@ describe("a malformed file", () => {
     expect(errorOf(() => loadConfig(env)).message).toMatch(/"transcription.kind": must be one of none, local/);
   });
 
+  it("says how many problems it left out past the first five", () => {
+    writeConfig({
+      version: 2,
+      model: { preset: "anthropic", apiKey: "", model: "", baseUrl: "ftp://example.com" },
+      transcription: { kind: "local", model: "tiny" },
+    });
+    const message = errorOf(() => loadConfig(env)).message;
+    expect(message).toContain(file);
+    expect(message.match(/"[^"]+":/g)).toHaveLength(5);
+    expect(message).toMatch(/; and 1 more problem\.$/);
+  });
+
+  it("does not mention left-out problems when there are five or fewer", () => {
+    writeConfig({ model: { preset: "anthropic", apiKey: "sk-secret-123" } });
+    expect(errorOf(() => loadConfig(env)).message).not.toMatch(/more problem/);
+  });
+
   it("says the file must hold an object", () => {
     writeConfig("[1, 2]");
     expect(errorOf(() => loadConfig(env)).message).toMatch(/must contain a JSON object/);
