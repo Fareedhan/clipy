@@ -68,27 +68,20 @@ const BUTTONS: [bit: number, button: number][] = [
  *   position, so every `down` has an `up`.
  */
 export function samplesToEvents(samples: readonly PointerSample[], startedAt: number, endedAt?: number): InteractionEvent[] {
+  if (endedAt !== undefined && endedAt < startedAt) return [];
   const sorted = [...samples].sort((a, b) => a.t - b.t);
   const events: InteractionEvent[] = [];
-  let last: { x: number; y: number } | null = null;
-  let buttons: number | null = null;
+  let i = 0;
+  while (i < sorted.length && sorted[i].t < startedAt) i++;
+  const preStart = sorted[i - 1];
+  let last: { x: number; y: number } | undefined = preStart;
+  let buttons = preStart?.buttons;
+  if (preStart) events.push({ kind: "move", time_ms: 0, x: preStart.x, y: preStart.y });
   const down = new Set<number>();
-  let preStart: PointerSample | null = null;
-  for (const s of sorted) {
-    if (s.t < startedAt) {
-      preStart = s;
-      continue;
-    }
+  for (; i < sorted.length; i++) {
+    const s = sorted[i];
     if (endedAt !== undefined && s.t > endedAt) break;
-    if (buttons === null) {
-      if (preStart) {
-        last = { x: preStart.x, y: preStart.y };
-        events.push({ kind: "move", time_ms: 0, x: preStart.x, y: preStart.y });
-        buttons = preStart.buttons;
-      } else {
-        buttons = s.buttons;
-      }
-    }
+    buttons ??= s.buttons;
     const time = Math.round(s.t - startedAt);
     if (!last || last.x !== s.x || last.y !== s.y) {
       events.push({ kind: "move", time_ms: time, x: s.x, y: s.y });
