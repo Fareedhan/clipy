@@ -211,7 +211,10 @@ export async function transcribeLocal(
   // Parakeet loses speech in a piece that is mostly dead silence (it normalises
   // over the whole piece), so each piece is trimmed to its speech first.
   const quiet = input.noSpeech ? await input.noSpeech() : [];
-  const withSpeech = plan.filter((p) => !noSpeech.has(p.index)).map((p) => trimPieceToSpeech(p, quiet));
+  const withSpeech = plan.filter((p) => !noSpeech.has(p.index));
+  // Trim dead silence off the audio actually sent; a piece's owned core is
+  // unchanged, so gaps and token cores still come from the untrimmed piece.
+  const trimmed = withSpeech.map((p) => trimPieceToSpeech(p, quiet));
 
   const job: Job = {
     config: recognizerConfig(model, status.dir, numThreads),
@@ -225,7 +228,7 @@ export async function transcribeLocal(
     input.onProgress?.((answers.size + skipped) / Math.max(1, plan.length));
   };
 
-  let queue = withSpeech;
+  let queue = trimmed;
   let restarts = 0;
   while (queue.length > 0) {
     const { remaining } = await runChild(job, queue, input.signal, onAnswer);
@@ -244,20 +247,22 @@ export async function transcribeLocal(
   const gaps: TranscriptGap[] = plan.filter((p) => noSpeech.has(p.index)).map((p) => pieceGap(p, NO_SPEECH_GAP_REASON));
   const langs = new Map<string, number>();
   let succeeded = 0;
-  for (const p of withSpeech) {
-    const a = answers.get(p.index);
+  for (let k = 0; k < withSpeech.length; k++) {
+    const owned = withSpeech[k]; // the core this piece owns, for the gap
+    const audio = trimmed[k]; // the trimmed audio actually sent, for token offsets
+    const a = answers.get(owned.index);
     if (!a) {
-      gaps.push(pieceGap(p, "the local model could not transcribe this part"));
+      gaps.push(pieceGap(owned, "the local model could not transcribe this part"));
       continue;
     }
     succeeded++;
     if (a.lang) langs.set(a.lang, (langs.get(a.lang) ?? 0) + 1);
     if (a.tokens.length > 0 && a.timestamps.length === a.tokens.length) {
-      timed.push(...tokensInCore(p, a.tokens, a.timestamps));
+      timed.push(...tokensInCore(audio, a.tokens, a.timestamps));
     } else {
       // Whisper gives no token times: one segment over the speech in the piece.
       const text = a.text.trim();
-      const span = trimToSpeech(silences, p.extractStartSec, p.extractStartSec + p.extractDurSec);
+      const span = trimToSpeech(silences, audio.extractStartSec, audio.extractStartSec + audio.extractDurSec);
       if (text) wholePieces.push({ start: span.startSec, end: span.endSec, text });
     }
   }
