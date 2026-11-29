@@ -123,6 +123,11 @@ describe("planChunks", () => {
     expect(planChunks([], 0, parakeet)).toEqual([]);
   });
 
+  it("rejects a non-positive target instead of looping forever", () => {
+    expect(() => planChunks([], 200, { ...parakeet, targetSec: 0 })).toThrow("chunk target must be a positive finite number");
+    expect(() => planChunks([], 200, { ...parakeet, targetSec: -1 })).toThrow("chunk target must be a positive finite number");
+  });
+
   it("cuts inside the silence nearest the target", () => {
     const silences: SilenceSpan[] = [
       { startSec: 60, endSec: 61 },

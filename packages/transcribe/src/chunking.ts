@@ -85,6 +85,11 @@ export function planChunks(silences: SilenceSpan[], totalSec: number, opts: Chun
   if (totalSec <= maxSec) {
     return [{ index: 0, extractStartSec: 0, extractDurSec: totalSec, keepStartSec: -Infinity, keepEndSec: Infinity, hardCut: false }];
   }
+  // A non-positive target would choose the current position as every next
+  // cut, so the planning loop below would never make progress.
+  if (!(targetSec > 0) || !Number.isFinite(targetSec)) {
+    throw new Error("chunk target must be a positive finite number");
+  }
   // An inner piece carries overlap on both sides, the first and last on one.
   const innerCore = maxSec - 2 * overlapSec;
   if (!(innerCore > 0)) throw new Error("chunk overlap leaves no room for audio");
