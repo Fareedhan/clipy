@@ -692,6 +692,12 @@ pub async fn preflight_new_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(
 }
 
 pub async fn preflight<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
+    // When a downloaded on-device model (Parakeet or Whisper) is selected on
+    // macOS, transcription does not depend on Apple Speech or its permission.
+    #[cfg(target_os = "macos")]
+    if crate::transcription_models::chosen_model(app).is_some() {
+        return Ok(());
+    }
     let _ = app;
     tauri::async_runtime::spawn_blocking(|| -> Result<()> {
         native(json!({"op":"check", "authorize":true}))?;
@@ -998,12 +1004,38 @@ fn process<R: Runtime>(
         Transcript::default()
     };
     status(app, dir, "transcribing", &edition::transcribing_message(app))?;
+    #[cfg(target_os = "macos")]
+    let model = crate::transcription_models::chosen_model(app);
     #[cfg(target_os = "windows")]
     local_edition_transcribe(app, dir, cancel, handle, &video, &mut transcript, &transcript_path)?;
     #[cfg(not(target_os = "windows"))]
-    transcribe_on_device(app, dir, cancel, &video, &mut transcript, &transcript_path)?;
+    let apple_failed = {
+        let result = transcribe_on_device(app, dir, cancel, &video, &mut transcript, &transcript_path);
+        #[cfg(target_os = "macos")]
+        {
+            resolve_apple_outcome(model.is_some(), cancel.load(Ordering::SeqCst), result)?
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            result?;
+            false
+        }
+    };
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let _ = apple_failed;
     #[cfg(target_os = "macos")]
-    transcribe_with_model(app, dir, cancel, &video, &mut transcript, &transcript_path)?;
+    if let Some(model) = model {
+        transcribe_with_model(
+            app,
+            dir,
+            cancel,
+            &video,
+            &mut transcript,
+            &transcript_path,
+            model,
+            apple_failed,
+        )?;
+    }
     // The dictionary's spelling pass, before the status leaves "transcribing"
     // (a talk take pastes the words as soon as it does). Agent narration is
     // never rewritten: on a retry the reloaded transcript already holds it,
@@ -1196,10 +1228,95 @@ fn transcribe_on_device<R: Runtime>(
     transcribe_from_file(app, dir, cancel, video, transcript, transcript_path)
 }
 
-/// When a downloaded model is chosen in Settings, it transcribes the sealed
-/// take again and its text replaces Apple Speech's. Any failure keeps Apple's
-/// transcript; only a cancel stops processing.
 #[cfg(target_os = "macos")]
+fn resolve_apple_outcome(has_model: bool, cancelled: bool, result: Result<()>) -> Result<bool> {
+    match result {
+        Ok(()) => Ok(false),
+        Err(error) => {
+            if !cancelled && has_model {
+                tracing::warn!(
+                    "Apple Speech unavailable or failed, falling back to downloaded model: {error:#}"
+                );
+                Ok(true)
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_no_audio_track(transcript: &mut Transcript, apple_failed: bool, duration_ms: u64) -> bool {
+    if !apple_failed || !transcript.segments.is_empty() {
+        return false;
+    }
+    transcript.gaps = vec!["0 ms: No audio track captured.".to_string()];
+    transcript.through_ms = transcript.through_ms.max(duration_ms);
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn apply_model_transcript(
+    transcript: &mut Transcript,
+    model: &clipy_local_stt::Transcript,
+    apple_failed: bool,
+    duration_ms: u64,
+) -> bool {
+    let has_model_speech = !model_segments(&model.segments).is_empty();
+    if !has_model_speech && (!apple_failed || !transcript.segments.is_empty()) {
+        return false;
+    }
+    let (segments, mut gaps) = merge_model_transcript(&transcript.segments, model);
+    if segments.is_empty() && gaps.is_empty() {
+        gaps.push("0 ms: No speech was detected; the recorded audio is unchanged.".to_string());
+    }
+    transcript.segments = segments;
+    transcript.gaps = gaps;
+    transcript.through_ms = transcript.through_ms.max(duration_ms);
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_model_result(
+    model: clipy_local_stt::LocalModelId,
+    transcript: &mut Transcript,
+    result: std::result::Result<clipy_local_stt::Transcript, String>,
+    apple_failed: bool,
+    cancelled: bool,
+    pcm_ms: u64,
+) -> Result<bool> {
+    match result {
+        Ok(output) => Ok(apply_model_transcript(
+            transcript,
+            &output,
+            apple_failed,
+            pcm_ms,
+        )),
+        Err(_) if cancelled => {
+            bail!("Local processing cancelled. Saved files remain on this {DEVICE}.")
+        }
+        Err(error) => {
+            if apple_failed {
+                bail!(
+                    "{}. Your recording remains on this {DEVICE}; Retry to transcribe again.",
+                    error.trim_end_matches('.')
+                );
+            }
+            tracing::warn!(
+                model = model.as_str(),
+                "model transcription failed, keeping Apple Speech: {error}"
+            );
+            Ok(false)
+        }
+    }
+}
+
+/// When a downloaded model is chosen in Settings, it transcribes the sealed
+/// take again and its text replaces Apple Speech's. If Apple Speech also ran,
+/// any model failure keeps Apple's transcript; if Apple Speech was unavailable
+/// or failed, any model or audio failure is surfaced so Retry can recover.
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 fn transcribe_with_model<R: Runtime>(
     app: &AppHandle<R>,
     dir: &Path,
@@ -1207,10 +1324,9 @@ fn transcribe_with_model<R: Runtime>(
     video: &Path,
     transcript: &mut Transcript,
     transcript_path: &Path,
+    model: clipy_local_stt::LocalModelId,
+    apple_failed: bool,
 ) -> Result<()> {
-    let Some(model) = crate::transcription_models::chosen_model(app) else {
-        return Ok(());
-    };
     while !dir.join("metadata.json").exists() {
         if cancel.load(Ordering::SeqCst) {
             bail!("Local processing cancelled. Saved files remain on this {DEVICE}.");
@@ -1223,37 +1339,54 @@ fn transcribe_with_model<R: Runtime>(
         "transcribing",
         &format!("Transcribing on this {DEVICE} with {}", model.spec().label),
     )?;
+    let metadata_duration_ms = std::fs::read(dir.join("metadata.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|m| m["duration_ms"].as_u64())
+        .unwrap_or(0);
     let pcm = match media::extract_pcm(video, &dir.join("cancelled")) {
         Ok(Some(pcm)) => pcm,
-        Ok(None) => return Ok(()),
-        Err(error) => {
-            tracing::warn!(model = model.as_str(), "model transcription skipped, audio unreadable: {error:#}");
+        Ok(None) => {
+            if apply_no_audio_track(transcript, apple_failed, metadata_duration_ms) {
+                return write_json(transcript_path, transcript);
+            }
             return Ok(());
         }
-    };
-    let started = std::time::Instant::now();
-    match crate::transcription_models::transcribe(model, &pcm, cancel) {
-        Ok(result) if !result.segments.is_empty() => {
-            tracing::info!(
-                model = model.as_str(),
-                audio_seconds = pcm.len() as f64 / 16_000.0,
-                took_ms = started.elapsed().as_millis() as u64,
-                "model transcript replaced Apple Speech"
-            );
-            let (segments, gaps) = merge_model_transcript(&transcript.segments, &result);
-            transcript.segments = segments;
-            transcript.gaps = gaps;
-            write_json(transcript_path, transcript)
-        }
-        Ok(_) => Ok(()),
         Err(_) if cancel.load(Ordering::SeqCst) => {
             bail!("Local processing cancelled. Saved files remain on this {DEVICE}.")
         }
         Err(error) => {
-            tracing::warn!(model = model.as_str(), "model transcription failed, keeping Apple Speech: {error}");
-            Ok(())
+            if apple_failed {
+                return Err(error.context(format!(
+                    "Could not read audio for {}",
+                    model.spec().label
+                )));
+            }
+            tracing::warn!(model = model.as_str(), "model transcription skipped, audio unreadable: {error:#}");
+            return Ok(());
         }
+    };
+    let pcm_ms =
+        (pcm.len() as u64 * 1000 / u64::from(media::AUDIO_SAMPLE_RATE)).max(metadata_duration_ms);
+    let started = std::time::Instant::now();
+    let result = crate::transcription_models::transcribe(model, &pcm, cancel);
+    if resolve_model_result(
+        model,
+        transcript,
+        result,
+        apple_failed,
+        cancel.load(Ordering::SeqCst),
+        pcm_ms,
+    )? {
+        tracing::info!(
+            model = model.as_str(),
+            audio_seconds = pcm.len() as f64 / 16_000.0,
+            took_ms = started.elapsed().as_millis() as u64,
+            "model transcript replaced Apple Speech"
+        );
+        write_json(transcript_path, transcript)?;
     }
+    Ok(())
 }
 
 /// The model's segments, plus Apple's wherever the model reports a gap (a
@@ -3673,6 +3806,139 @@ mod model_transcription_tests {
                 json!({"startMs": 2_000, "endMs": 2_000, "text": "tail"}),
             ]
         );
+    }
+
+    #[test]
+    fn apple_failure_only_defers_to_an_uncancelled_downloaded_model() {
+        assert!(!resolve_apple_outcome(false, false, Ok(())).unwrap());
+        assert!(!resolve_apple_outcome(true, false, Ok(())).unwrap());
+        assert!(resolve_apple_outcome(true, false, Err(anyhow!("speech denied"))).unwrap());
+        assert!(resolve_apple_outcome(false, false, Err(anyhow!("speech denied"))).is_err());
+        assert!(resolve_apple_outcome(true, true, Err(anyhow!("cancelled"))).is_err());
+    }
+
+    #[test]
+    fn model_transcript_replaces_apple_failure_and_advances_through_ms() {
+        let mut transcript = Transcript {
+            through_ms: 0,
+            segments: Vec::new(),
+            gaps: vec!["0 ms: Live transcription could not start: Speech Recognition permission is not granted.".into()],
+        };
+        let model = clipy_local_stt::Transcript {
+            segments: vec![Segment {
+                start_ms: 400,
+                end_ms: 1_800,
+                text: "hola mundo".into(),
+            }],
+            engine: "local:multilingual".into(),
+            language: Some("es".into()),
+            gaps: Vec::new(),
+        };
+        let changed = resolve_model_result(
+            LocalModelId::Multilingual,
+            &mut transcript,
+            Ok(model),
+            true,
+            false,
+            5_000,
+        )
+        .unwrap();
+        assert!(changed);
+        assert_eq!(transcript.through_ms, 5_000);
+        assert!(transcript.gaps.is_empty());
+        assert_eq!(
+            transcript.segments,
+            vec![json!({"startMs": 400, "endMs": 1_800, "text": "hola mundo"})]
+        );
+    }
+
+    #[test]
+    fn silent_model_run_after_apple_failure_clears_stale_error_gaps() {
+        let mut transcript = Transcript {
+            through_ms: 0,
+            segments: Vec::new(),
+            gaps: vec!["0 ms: Live transcription could not start: unsupported locale".into()],
+        };
+        let silent = clipy_local_stt::Transcript {
+            segments: Vec::new(),
+            engine: "local:multilingual".into(),
+            language: None,
+            gaps: Vec::new(),
+        };
+        let changed = resolve_model_result(
+            LocalModelId::Multilingual,
+            &mut transcript,
+            Ok(silent),
+            true,
+            false,
+            4_200,
+        )
+        .unwrap();
+        assert!(changed);
+        assert_eq!(transcript.through_ms, 4_200);
+        assert!(transcript.segments.is_empty());
+        assert_eq!(
+            transcript.gaps,
+            vec!["0 ms: No speech was detected; the recorded audio is unchanged."]
+        );
+    }
+
+    #[test]
+    fn model_failure_surfaces_when_apple_failed_and_keeps_apple_when_apple_succeeded() {
+        let mut no_apple = Transcript::default();
+        let err = resolve_model_result(
+            LocalModelId::EnglishFast,
+            &mut no_apple,
+            Err("Local transcription failed: corrupt weights".into()),
+            true,
+            false,
+            3_000,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("Retry to transcribe again"), "{err}");
+
+        let mut with_apple = Transcript {
+            through_ms: 3_000,
+            segments: vec![json!({"startMs": 0, "endMs": 1_000, "text": "apple fallback"})],
+            gaps: Vec::new(),
+        };
+        let changed = resolve_model_result(
+            LocalModelId::EnglishFast,
+            &mut with_apple,
+            Err("Local transcription failed: corrupt weights".into()),
+            false,
+            false,
+            3_000,
+        )
+        .unwrap();
+        assert!(!changed);
+        assert_eq!(with_apple.segments.len(), 1);
+
+        let cancelled = resolve_model_result(
+            LocalModelId::EnglishFast,
+            &mut with_apple,
+            Err("cancelled".into()),
+            false,
+            true,
+            3_000,
+        );
+        assert!(cancelled.is_err());
+    }
+
+    #[test]
+    fn no_audio_track_updates_transcript_only_when_apple_did_not() {
+        let mut transcript = Transcript::default();
+        assert!(apply_no_audio_track(&mut transcript, true, 2_500));
+        assert_eq!(transcript.through_ms, 2_500);
+        assert_eq!(transcript.gaps, vec!["0 ms: No audio track captured."]);
+
+        let mut existing = Transcript {
+            through_ms: 2_500,
+            segments: vec![json!({"startMs": 0, "endMs": 500, "text": "apple"})],
+            gaps: Vec::new(),
+        };
+        assert!(!apply_no_audio_track(&mut existing, true, 2_500));
+        assert!(!apply_no_audio_track(&mut Transcript::default(), false, 2_500));
     }
 
     /// Downloads a model into the shared model folder and transcribes a
