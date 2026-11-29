@@ -438,11 +438,13 @@ mod tests {
         let before = disclosure.evidence_boundary("PC");
         disclosure.add_text(r("Example", "provider.example"));
         let after = disclosure.evidence_boundary("PC");
-        let render = |statement: &str| format!(
-            "# Local recording\n\n## Metadata\n\n- Description (stated by the recorder): {before}\n\n\
-             ## Evidence boundaries\n\n{BOUNDARY_INTRO} {statement}\n\n\
-             ## Transcript\n\n> 0–1000 ms: {before}\n\n"
-        );
+        let render = |statement: &str| {
+            format!(
+                "# Local recording\n\n## Metadata\n\n- Description (stated by the recorder): {before}\n\n\
+                 ## Evidence boundaries\n\n{BOUNDARY_INTRO} {statement}\n\n\
+                 ## Transcript\n\n> 0–1000 ms: {before}\n\n"
+            )
+        };
         for newline in ["\n", "\r\n"] {
             let doc = render(&before).replace('\n', newline);
             let expected = render(&after).replace('\n', newline);
@@ -470,6 +472,18 @@ mod tests {
     fn refresh_boundary_refuses_an_ambiguous_heading() {
         let section = format!("## Evidence boundaries\n\n{BOUNDARY_INTRO} OLD\n\n");
         assert_eq!(refresh_boundary(&section.repeat(2), "OLD", "NEW"), None);
+    }
+
+    #[test]
+    fn refresh_boundary_requires_the_expected_generated_paragraph() {
+        for paragraph in [
+            "The recorder said OLD".to_string(),
+            format!("{BOUNDARY_INTRO} OLD with extra text"),
+            format!("{BOUNDARY_INTRO} DIFFERENT\n\nOLD"),
+        ] {
+            let doc = format!("## Evidence boundaries\n\n{paragraph}\n");
+            assert_eq!(refresh_boundary(&doc, "OLD", "NEW"), None);
+        }
     }
 
     #[test]
