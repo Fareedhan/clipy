@@ -89,6 +89,22 @@ describe("findExecutable on Windows", () => {
     const tool = stub(dir, "tool.EXE");
     expect(findExecutable("tool", "win32", { Path: dir })).toBe(tool);
   });
+
+  it("resolves PATHEXT for an explicit path without an extension", () => {
+    const dir = tempDir();
+    const ffmpeg = stub(dir, "ffmpeg.EXE");
+    const ffprobe = stub(dir, "ffprobe.EXE");
+    const cmd = stub(dir, "tool.CMD");
+    const explicit = join(dir, "ffmpeg");
+    expect(findExecutable(explicit, "win32", { PATH: "" })).toBe(ffmpeg);
+    expect(findExecutable(explicit.replace(/\\/g, "/"), "win32", { PATH: "" })).toBe(
+      `${explicit.replace(/\\/g, "/")}.EXE`,
+    );
+    expect(findExecutable(join(dir, "tool"), "win32", { PATH: "", PATHEXT: ".CMD" })).toBe(cmd);
+    expect(findExecutable(join(dir, "missing"), "win32", { PATH: "" })).toBeNull();
+    expect(ffmpegPath("win32", { PATH: "", CLIPY_FFMPEG: explicit })).toBe(ffmpeg);
+    expect(ffprobePath("win32", { PATH: "", CLIPY_FFMPEG: explicit })).toBe(ffprobe);
+  });
 });
 
 describe("ffmpegPath", () => {
