@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, readdirSync, writeFileSync } from "node:fs";
+import { open, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { countAudioTracks, detectSilences, extractAudio, measureMeanVolume, probeMedia, readWavInfo, readWavSlice } from "../src/audio.js";
+import { countAudioTracks, detectSilences, extractAudio, measureMeanVolume, probeMedia, readWavInfo, readWavSlice, wavFromPcm } from "../src/audio.js";
 import { transcribe } from "../src/index.js";
 import type { AudioTrack } from "../src/types.js";
 import { ffmpeg, hasFfmpeg, tempDir } from "./helpers.js";
@@ -142,6 +143,56 @@ describe("detectSilences", () => {
     const mid = spans.find((s) => s.startSec > 1.5 && s.endSec < 4.5);
     expect(mid).toBeDefined();
     expect(mid!.endSec - mid!.startSec).toBeGreaterThan(1.5);
+  });
+});
+
+describe("readWavSlice", () => {
+  const path = join(dir, "slice.wav");
+  const pcm = Buffer.from(Array.from({ length: 32_000 }, (_, i) => (i % 251) + 1));
+
+  beforeAll(async () => {
+    await writeFile(path, wavFromPcm(pcm));
+  });
+
+  async function withShortReads<T>(max: number, read: () => Promise<T>): Promise<T> {
+    const handle = await open(path, "r");
+    const prototype = Object.getPrototypeOf(handle);
+    await handle.close();
+    const originalRead = prototype.read;
+    prototype.read = function (
+      this: typeof handle,
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: number,
+    ) {
+      return originalRead.call(this, buffer, offset, Math.min(length, max), position);
+    };
+    try {
+      return await read();
+    } finally {
+      prototype.read = originalRead;
+    }
+  }
+
+  it("fills a full slice across short reads", async () => {
+    const info = await readWavInfo(path);
+    const slice = await withShortReads(257, () => readWavSlice(path, info, 0, 1));
+    expect(slice.subarray(44)).toEqual(pcm);
+  });
+
+  it("fills a slice from a non-zero start across short reads", async () => {
+    const info = await readWavInfo(path);
+    const slice = await withShortReads(257, () => readWavSlice(path, info, 0.25, 0.5));
+    expect(slice.subarray(44)).toEqual(pcm.subarray(8_000, 24_000));
+  });
+
+  it("rejects a truncated audio slice", async () => {
+    const short = join(dir, "slice-truncated.wav");
+    await writeFile(short, wavFromPcm(pcm));
+    const info = await readWavInfo(short);
+    await truncate(short, 44 + 16_000);
+    await expect(readWavSlice(short, info, 0, 1)).rejects.toThrow(/unexpected end of audio/);
   });
 });
 
