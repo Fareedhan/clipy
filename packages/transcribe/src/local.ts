@@ -96,7 +96,7 @@ function workerPath(): { path: string; execArgv: string[] } {
   return { path: fileURLToPath(new URL("./localWorker.ts", import.meta.url)), execArgv: ["--no-warnings"] };
 }
 
-interface PieceAnswer {
+export interface PieceAnswer {
   text: string;
   tokens: string[];
   timestamps: number[];
@@ -110,44 +110,57 @@ type WorkerMessage =
   | { type: "fatal"; message: string }
   | { type: "done" };
 
-interface Job {
+export interface Job {
   config: unknown;
   /** Absolute path of the sherpa-onnx-node entry file, or null to resolve it by name. */
   engine: string | null;
   wav: { path: string; dataOffset: number; dataBytes: number; sampleRate: number };
 }
 
+/** Starts the worker process; tests pass a stand-in. */
+export type SpawnWorker = () => ChildProcess;
+
+function forkWorker(): ChildProcess {
+  const { path, execArgv } = workerPath();
+  return fork(path, [], { execArgv, stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "advanced" });
+}
+
 /**
  * Run the pieces in one child. Resolves with the pieces it did not get to
  * when the child died mid-way (the one it was on counts as failed).
+ *
+ * Once the run settles (finished, failed or cancelled), the listeners on the
+ * signal and the child are removed, so nothing stays attached across
+ * cancel-and-retry cycles and a message the child sent just before it was
+ * killed is not reported after the run was cancelled.
+ *
+ * @internal Exported for tests.
  */
-function runChild(
+export function runChild(
   job: Job,
   pieces: ChunkPlan[],
   signal: AbortSignal | undefined,
   onAnswer: (index: number, answer: PieceAnswer | null) => void,
+  spawn: SpawnWorker = forkWorker,
 ): Promise<{ remaining: ChunkPlan[] }> {
   return new Promise((resolve, reject) => {
-    const { path, execArgv } = workerPath();
-    const child: ChildProcess = fork(path, [], { execArgv, stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "advanced" });
+    const cancelled = () => {
+      const err = new Error("Transcription was cancelled");
+      err.name = "AbortError";
+      return err;
+    };
+    // The signal can fire between two runs, after the previous child's abort
+    // listener was removed; an "abort" event never fires again, so check first.
+    if (signal?.aborted) return reject(cancelled());
+
+    const child = spawn();
     const answered = new Set<number>();
     let current: number | null = null;
     let fatal: string | null = null;
     let settled = false;
-    const finish = (fn: () => void) => {
+
+    const onMessage = (m: WorkerMessage) => {
       if (settled) return;
-      settled = true;
-      signal?.removeEventListener("abort", onAbort);
-      fn();
-    };
-    const onAbort = () => {
-      child.kill("SIGKILL");
-      const err = new Error("Transcription was cancelled");
-      err.name = "AbortError";
-      finish(() => reject(err));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("message", (m: WorkerMessage) => {
       if (m.type === "started") current = m.index;
       else if (m.type === "result") {
         answered.add(m.index);
@@ -158,16 +171,39 @@ function runChild(
         current = null;
         onAnswer(m.index, null);
       } else if (m.type === "fatal") fatal = m.message;
-    });
-    child.on("error", (err) => finish(() => reject(new Error(`the local speech engine could not start: ${err.message}`))));
-    child.on("exit", () => {
+    };
+    const onError = (err: Error) => finish(() => reject(new Error(`the local speech engine could not start: ${err.message}`)));
+    const onExit = () => {
       if (fatal) return finish(() => reject(new Error(`Local transcription failed: ${fatal}`)));
       if (current !== null && !answered.has(current)) {
         answered.add(current);
         onAnswer(current, null);
       }
       finish(() => resolve({ remaining: pieces.filter((p) => !answered.has(p.index)) }));
-    });
+    };
+    const onAbort = () => {
+      child.kill("SIGKILL");
+      finish(() => reject(cancelled()));
+    };
+    // After the run settles, a late "error" (a failed kill or send to a dead
+    // child) must still have a listener, or Node throws it as uncaught.
+    const ignoreLateError = () => {};
+
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      child.off("message", onMessage);
+      child.off("exit", onExit);
+      child.off("error", onError);
+      child.on("error", ignoreLateError);
+      fn();
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+    child.on("message", onMessage);
+    child.on("error", onError);
+    child.on("exit", onExit);
     child.send({ type: "run", recognizerConfig: job.config, engine: job.engine, wav: job.wav, pieces: pieces.map((p) => ({ index: p.index, startSec: p.extractStartSec, durSec: p.extractDurSec })) });
   });
 }
