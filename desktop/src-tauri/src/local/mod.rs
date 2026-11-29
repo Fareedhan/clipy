@@ -2300,13 +2300,28 @@ pub async fn retry_local_recording(app: AppHandle, id: String) -> Result<(), Str
 
 #[tauri::command]
 pub fn open_local_recording(app: AppHandle, id: String) -> Result<(), String> {
-    let dir = directory(&app, &id).map_err(|e| e.to_string())?;
+    directory(&app, &id)
+        .and_then(|dir| open_recording_directory(&dir))
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn open_local_recordings_folder(app: AppHandle) -> Result<(), String> {
+    open_recordings_folder(&app).map_err(|err| format!("{err:#}"))
+}
+
+pub(crate) fn open_recordings_folder<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
+    let dir = root(app)?;
+    std::fs::create_dir_all(&dir).context("Could not create the local recordings folder")?;
+    open_recording_directory(&dir)
+}
+
+fn open_recording_directory(dir: &Path) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("/usr/bin/open")
             .arg(dir)
-            .spawn()
-            .map_err(|e| e.to_string())?;
+            .spawn()?;
         Ok(())
     }
     #[cfg(target_os = "windows")]
@@ -2315,14 +2330,13 @@ pub fn open_local_recording(app: AppHandle, id: String) -> Result<(), String> {
         // spawn is checked.
         std::process::Command::new("explorer.exe")
             .arg(dir)
-            .spawn()
-            .map_err(|e| e.to_string())?;
+            .spawn()?;
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = dir;
-        Err("Local mode is available on macOS and Windows only".into())
+        bail!("Local mode is available on macOS and Windows only")
     }
 }
 

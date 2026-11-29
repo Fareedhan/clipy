@@ -2,6 +2,7 @@
   "native": {
     "tray": {
       "openClipy": "Open Clipy",
+      "openRecordingsFolder": "Open Recordings Folder",
       "quit": "Quit Clipy",
       "whatsNew": "What's New…",
       "showPointer": "Show Pointer ({shortcut})",
@@ -118,6 +119,7 @@
     "pathCopied": "Path copied",
     "copyArecPath": "Copy AREC path",
     "open": "Open",
+    "openRecordingsFolder": "Open recordings folder",
     "showInExplorer": "Show in Explorer",
     "showInFinder": "Show in Finder",
     "retry": "Retry",
