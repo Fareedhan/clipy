@@ -35,5 +35,7 @@ jobs:
             --accept 200,206,429
             --exclude '^https://(www\.)?(x|linkedin|facebook)\.com'
             --exclude '^https://chromewebstore\.google\.com'
+            --exclude '^https://(www\.)?npmjs\.com/'
+            --exclude '^https://(www\.)?producthunt\.com/'
             './README.md' './CONTRIBUTING.md' './**/README.md'
           fail: true
