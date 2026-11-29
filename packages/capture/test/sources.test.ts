@@ -6,6 +6,7 @@ import type { Runner, RunResult } from "../src/proc.js";
 import { FAKE_FFMPEG } from "./fakeTools.js";
 import {
   avfoundationScreens,
+  decodeXpropString,
   listMicrophones,
   listSources,
   parseAvfoundationDevices,
@@ -81,6 +82,40 @@ describe("Linux parsers", () => {
     );
     expect(g).toEqual({ x: 10, y: -4, width: 800, height: 600, viewable: true });
     expect(parseWindowProps('_NET_WM_NAME(UTF8_STRING) = "say \\"hi\\""\nWM_CLASS(STRING) = "xterm", "XTerm"')).toEqual({ title: 'say "hi"', app: "XTerm" });
+  });
+
+  // Output of xprop 1.2.6 for the same window title, run with LANG unset and
+  // with LC_ALL=C.UTF-8. Without a UTF-8 locale xprop writes every byte of a
+  // non-ASCII character as an octal escape.
+  const TITLE = 'C:\\Users\\gengar café "notes" नमस्ते';
+  const XPROP_C_LOCALE = String.raw`_NET_WM_NAME(UTF8_STRING) = "C:\\Users\\gengar caf\303\251 \"notes\" \340\244\250\340\244\256\340\244\270\340\245\215\340\244\244\340\245\207"
+WM_CLASS(STRING) = "gedit", "Gedit"`;
+  const XPROP_UTF8_LOCALE = String.raw`_NET_WM_NAME(UTF8_STRING) = "C:\\Users\\gengar café \"notes\" नमस्ते"
+WM_CLASS(STRING) = "gedit", "Gedit"`;
+
+  it("reads a non-ASCII window title the same with or without a UTF-8 locale", () => {
+    expect(parseWindowProps(XPROP_C_LOCALE)).toEqual({ title: TITLE, app: "Gedit" });
+    expect(parseWindowProps(XPROP_UTF8_LOCALE)).toEqual({ title: TITLE, app: "Gedit" });
+  });
+
+  it("decodes every escape xprop writes inside a quoted string", () => {
+    expect(decodeXpropString(String.raw`a\tb\nc\\d\001e`)).toBe("a\tb\nc\\d\u0001e");
+    expect(decodeXpropString(String.raw`say \"hi\"`)).toBe('say "hi"');
+    // A STRING property is Latin-1: one octal byte that is not valid UTF-8.
+    expect(decodeXpropString(String.raw`caf\351`)).toBe("café");
+    // Characters outside the BMP survive both ways.
+    expect(decodeXpropString(String.raw`deploy \360\237\232\200`)).toBe("deploy 🚀");
+    expect(decodeXpropString("deploy 🚀")).toBe("deploy 🚀");
+    // Not an escape xprop writes: kept as the character after the backslash.
+    expect(decodeXpropString(String.raw`\q`)).toBe("q");
+    expect(decodeXpropString("")).toBe("");
+  });
+
+  it("decodes the app name from WM_CLASS too", () => {
+    expect(parseWindowProps(String.raw`WM_CLASS(STRING) = "libreoffice", "LibreOffice Calc \342\200\224 Rapport"`)).toEqual({
+      title: "",
+      app: "LibreOffice Calc — Rapport",
+    });
   });
 });
 
