@@ -3,6 +3,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { ClipyWordmark } from "../components/ClipyWordmark";
+import { followSystemLook } from "../lib/recorderLook";
 import { groupTranscriptLines } from "../lib/transcriptLines";
 import {
   readLocalRecording,
@@ -49,6 +50,8 @@ export default function Viewer() {
   const pauseAutoScrollUntilRef = useRef<number>(0);
 
   const PAUSE_DURATION_MS = 3500;
+
+  useEffect(() => followSystemLook(), []);
 
   const handleUserScrollIntent = useCallback(() => {
     pauseAutoScrollUntilRef.current = Date.now() + PAUSE_DURATION_MS;
@@ -171,7 +174,7 @@ export default function Viewer() {
           </p>
         </div>
         {recording.stage !== "ready" && (
-          <span className="rounded-full bg-note px-3 py-1 text-[12px] font-medium text-[#6a5300]">
+          <span className="rounded-full bg-note px-3 py-1 text-[12px] font-medium text-note-ink">
             {recording.stage === "failed" ? t("processingFailed") : t("preparing")}
           </span>
         )}
@@ -188,7 +191,7 @@ export default function Viewer() {
       </header>
 
       {openedAutomatically && autoOpen !== "dismissed" && (
-        <div className="flex items-center gap-3 border-b border-subtle bg-note px-6 py-2 text-[12px] text-[#6a5300]">
+        <div className="flex items-center gap-3 border-b border-subtle bg-note px-6 py-2 text-[12px] text-note-ink">
           <p className="min-w-0 flex-1">
             {autoOpen === "off"
               ? t("autoOff")
@@ -198,7 +201,7 @@ export default function Viewer() {
             <button
               type="button"
               onClick={() => setAutoOpen("dismissed")}
-              className="shrink-0 rounded-full px-3 py-1 font-semibold hover:bg-[#f2e3b0]"
+              className="shrink-0 rounded-full px-3 py-1 font-semibold hover:bg-note-hover"
             >
               {t("gotIt")}
             </button>
@@ -207,7 +210,7 @@ export default function Viewer() {
               type="button"
               onClick={() => void stopOpening()}
               disabled={autoOpen === "turningOff"}
-              className="shrink-0 rounded-full px-3 py-1 font-semibold hover:bg-[#f2e3b0] disabled:opacity-50"
+              className="shrink-0 rounded-full px-3 py-1 font-semibold hover:bg-note-hover disabled:opacity-50"
             >
               {t("dontOpen")}
             </button>
@@ -252,7 +255,7 @@ export default function Viewer() {
                   >
                     <img src={convertFileSrc(frame.path)} alt="" className="h-14 w-24 shrink-0 rounded-lg bg-row object-cover" />
                     <span className="min-w-0">
-                      <span className="block text-[12px] font-semibold text-[#2f5fd0]">{clock(frame.timestampMs)}</span>
+                      <span className="block text-[12px] font-semibold text-sheet-link">{clock(frame.timestampMs)}</span>
                       <span className="line-clamp-2 text-[13px] leading-snug text-ink-text">{frame.reason}</span>
                     </span>
                   </button>
@@ -285,10 +288,10 @@ export default function Viewer() {
                     type="button"
                     onClick={() => seek(line.startMs)}
                     className={`flex w-full gap-3 rounded-lg px-2 py-1.5 text-left transition-colors ${
-                      index === activeLine ? "bg-[#e9effc]" : "hover:bg-row"
+                      index === activeLine ? "bg-sheet-link-soft" : "hover:bg-row"
                     }`}
                   >
-                    <span className="w-11 shrink-0 pt-px text-[12px] font-semibold tabular-nums text-[#2f5fd0]">{clock(line.startMs)}</span>
+                    <span className="w-11 shrink-0 pt-px text-[12px] font-semibold tabular-nums text-sheet-link">{clock(line.startMs)}</span>
                     <span className="text-[13px] leading-snug text-ink-text">{line.text}</span>
                   </button>
                 ))}
