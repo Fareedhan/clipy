@@ -347,6 +347,20 @@ async function transfer(
   }
 }
 
+async function writeAll(fh: FileHandle, data: Uint8Array): Promise<void> {
+  let written = 0;
+  while (written < data.byteLength) {
+    // Pass a single-argument slice so Node's FileHandle.write and 1-arg test
+    // wrappers write from `written` without overwriting or ignoring offsets.
+    const result = await fh.write(written === 0 ? data : data.subarray(written));
+    const bytesWritten = result?.bytesWritten;
+    if (typeof bytesWritten !== "number" || !Number.isFinite(bytesWritten) || bytesWritten <= 0) {
+      throw new Error("Short disk write made no progress");
+    }
+    written += bytesWritten;
+  }
+}
+
 async function saveVerified(
   res: Response,
   dest: string,
@@ -396,7 +410,7 @@ async function saveVerified(
       }
       hash.update(value);
       try {
-        await fh.write(value);
+        await writeAll(fh, value);
       } catch (err) {
         // A disk error is not a dropped connection: say what really failed.
         await reader.cancel().catch(() => undefined);
