@@ -730,6 +730,7 @@
     "failed": "Não foi possível iniciar a webcam. Verifique Ajustes do Sistema > Privacidade > Câmera."
   },
   "areaSelect": {
+    "adjustHint": "Arraste os cantos para redimensionar ou arraste por dentro para mover — Enter para confirmar, Esc para cancelar",
     "video": {
       "title": "Gravação em tamanho personalizado",
       "hint": "Grava exatamente o tamanho que você desenhar. Esc cancela.",
