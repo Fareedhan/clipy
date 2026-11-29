@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import {
   cancelTalkKeyCapture,
@@ -49,20 +49,42 @@ function hotkeyFromEvent(e: KeyboardEvent): string | null {
 }
 
 /**
+ * A configured key the backend reports as not live. An empty hotkey is off,
+ * not broken. Clipboard history is left alone while its switch is off or
+ * still loading: `registered: false` there means the shortcut is dormant.
+ */
+function unavailableShortcut(
+  action: RecorderShortcutAction,
+  row: RecorderShortcutDto | undefined,
+  clipboardHistoryEnabled: boolean | null,
+): boolean {
+  if (!row?.hotkey || row.registered) return false;
+  if (action === "clipboard_history" && clipboardHistoryEnabled !== true) return false;
+  return true;
+}
+
+/**
  * Shortcut rows: label, keycaps, a clear ×. Click the field and press
  * the keys. The start/stop hotkey lives in the same list and reuses the
  * existing update path; the screenshot keys and recording actions go through
- * `set_recorder_shortcut`.
+ * `set_recorder_shortcut`. A configured key that is not actually live shows
+ * a warning under its field.
  */
 export function ShortcutsEditor({
   stopHotkey,
   onStopHotkeyChange,
   onChange,
+  clipboardHistoryEnabled,
 }: {
   stopHotkey: string;
   onStopHotkeyChange: (hotkey: string) => Promise<void>;
   /** Called with the fresh rows after any change. */
   onChange?: (rows: RecorderShortcutDto[]) => void;
+  /**
+   * Clipboard history's own switch. `null` while that preference is still
+   * loading.
+   */
+  clipboardHistoryEnabled: boolean | null;
 }) {
   const t = useTranslations("desktop.shortcuts");
   const tTalk = useTranslations("desktop.settings.talk");
@@ -72,16 +94,34 @@ export function ShortcutsEditor({
   const [talk, setTalk] = useState<TalkSettingsDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Drops a slower response once a newer read has started, so a focus
+  // recheck cannot paint status from before the latest edit.
+  const requestSeq = useRef(0);
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((reportError = true) => {
+    const seq = ++requestSeq.current;
     getRecorderShortcuts()
       .then((next) => {
+        if (seq !== requestSeq.current) return;
         setRows(next);
         onChange?.(next);
       })
-      .catch((err) => setError(String(err)));
+      .catch((err) => {
+        if (seq !== requestSeq.current || !reportError) return;
+        setError(String(err));
+      });
   }, [onChange]);
-  useEffect(refresh, [refresh]);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+  // Another app can take a key while this window is in the background.
+  // Recheck when it comes back. A failed recheck leaves the list and any
+  // edit error as they are.
+  useEffect(() => {
+    const onFocus = () => refresh(false);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refresh]);
 
   const refreshTalk = useCallback(() => {
     getTalkSettings()
@@ -240,7 +280,12 @@ export function ShortcutsEditor({
     </div>
   );
 
-  const field = (target: RecorderShortcutAction | "stop", hotkey: string, clearable: boolean) => {
+  const field = (
+    target: RecorderShortcutAction | "stop",
+    hotkey: string,
+    clearable: boolean,
+    describedBy?: string,
+  ) => {
     const active = listening === target;
     const caps = keycaps(hotkey);
     return (
@@ -257,6 +302,7 @@ export function ShortcutsEditor({
             const name = target === "stop" ? t("stopName") : t(`rows.${target}.label`);
             return hotkey ? t("fieldLabelSet", { name, hotkey: formatHotkey(hotkey) }) : t("fieldLabel", { name });
           })()}
+          aria-describedby={describedBy}
           className="flex h-full min-w-0 flex-1 items-center text-left"
         >
           {active ? (
@@ -332,9 +378,25 @@ export function ShortcutsEditor({
       )}
       {ROWS.map((action) => {
         const current = rows.find((r) => r.action === action);
+        // Hidden while that field is listening: the warning describes the
+        // key that is saved, and the field is asking for a new one.
+        const unavailable =
+          listening !== action && unavailableShortcut(action, current, clipboardHistoryEnabled);
+        const warningId = `shortcut-unavailable-${action}`;
         return (
-          <Row key={action} label={t(`rows.${action}.label`)} hint={t(`rows.${action}.hint`)}>
-            {field(action, current?.hotkey ?? "", true)}
+          <Row
+            key={action}
+            label={t(`rows.${action}.label`)}
+            hint={t(`rows.${action}.hint`)}
+            warning={
+              unavailable ? (
+                <p id={warningId} role="status" className="text-[11px] leading-snug text-flash-600">
+                  {t("unavailable")}
+                </p>
+              ) : null
+            }
+          >
+            {field(action, current?.hotkey ?? "", true, unavailable ? warningId : undefined)}
           </Row>
         );
       })}
@@ -343,14 +405,25 @@ export function ShortcutsEditor({
   );
 }
 
-function Row({ label, hint, children }: { label: string; hint: string; children: React.ReactNode }) {
+function Row({
+  label,
+  hint,
+  children,
+  warning,
+}: {
+  label: string;
+  hint: string;
+  children: React.ReactNode;
+  warning?: React.ReactNode;
+}) {
   return (
-    <div className="flex items-center gap-3 px-5 py-2">
-      <div className="w-[96px] shrink-0">
+    <div className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-x-3 px-5 py-2">
+      <div>
         <div className="text-[14px] font-semibold leading-tight text-ink-text">{label}</div>
         <div className="text-[11px] leading-snug text-ink-secondary">{hint}</div>
       </div>
-      <div className="min-w-0 flex-1">{children}</div>
+      <div className="min-w-0">{children}</div>
+      {warning && <div className="col-start-2 min-w-0 pt-1">{warning}</div>}
     </div>
   );
 }

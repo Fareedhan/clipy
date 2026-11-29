@@ -373,7 +373,12 @@ export function SettingsSheet(p: SettingsSheetProps) {
         {tab === "shortcuts" && (
           <div key="shortcuts" className="clipy-fade-in pb-4">
             <p className="px-5 pb-1 pt-4 text-[12px] leading-snug text-ink-secondary">{t("shortcutsHint")}</p>
-            <ShortcutsEditor stopHotkey={p.hotkey} onStopHotkeyChange={p.onHotkeyChange} onChange={onShortcutsChange} />
+            <ShortcutsEditor
+              stopHotkey={p.hotkey}
+              onStopHotkeyChange={p.onHotkeyChange}
+              onChange={onShortcutsChange}
+              clipboardHistoryEnabled={clipboardHistory}
+            />
           </div>
         )}
 
