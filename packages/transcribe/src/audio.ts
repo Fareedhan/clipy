@@ -105,6 +105,9 @@ async function unreadableInput(inputPath: string, stderr: string): Promise<strin
   return null;
 }
 
+/** ffmpeg's stderr when it could not open the input at all. */
+const OPEN_FAILED_RE = /No such file|Invalid data found|Permission denied|Is a directory|Error opening input/i;
+
 /**
  * The container's own duration line, indented exactly two spaces. Metadata is
  * printed before it and indented further, even on a value's continuation
@@ -124,7 +127,7 @@ export async function probeMedia(inputPath: string, signal?: AbortSignal): Promi
   const hasAudio = /Stream #\d+:\d+[^\n]*: Audio:/.test(header.stderr);
   const m = DURATION_RE.exec(header.stderr);
   if (m) return { durationSec: Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]), hasAudio };
-  if (/No such file|Invalid data found|Permission denied|Is a directory|Error opening input/i.test(header.stderr)) {
+  if (OPEN_FAILED_RE.test(header.stderr)) {
     throw new Error((await unreadableInput(inputPath, header.stderr)) ?? `ffmpeg could not read ${inputPath}`);
   }
   const decode = await runFfmpeg(
@@ -136,12 +139,15 @@ export async function probeMedia(inputPath: string, signal?: AbortSignal): Promi
   return { durationSec: times.length > 0 ? Number(times[times.length - 1][1]) / 1e6 : null, hasAudio };
 }
 
-/** How many audio streams the file has, from ffmpeg's header dump. */
+/**
+ * How many audio streams the file has, from ffmpeg's header dump. An input
+ * ffmpeg cannot open gets the same message as when no track is chosen.
+ */
 export async function countAudioTracks(inputPath: string, signal?: AbortSignal): Promise<number> {
   const header = await runFfmpeg(["-hide_banner", "-nostdin", "-i", ffmpegInput(inputPath)], signal, 64 * 1024);
   const streams = header.stderr.match(/Stream #\d+:\d+[^\n]*: Audio:/g) ?? [];
-  if (streams.length === 0 && /No such file|Invalid data found|Permission denied|Error opening input/i.test(header.stderr)) {
-    throw new Error(`ffmpeg could not read ${inputPath}`);
+  if (streams.length === 0 && OPEN_FAILED_RE.test(header.stderr)) {
+    throw new Error((await unreadableInput(inputPath, header.stderr)) ?? `ffmpeg could not read ${inputPath}`);
   }
   return streams.length;
 }
