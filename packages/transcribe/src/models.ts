@@ -24,6 +24,8 @@ export interface ModelFile {
   archive?: { members: Array<{ name: string; path: string; sha256: string }> };
 }
 
+type ModelFileDigest = Pick<ModelFile, "path" | "sha256">;
+
 export interface LocalModel {
   label: string;
   /** SPDX id of the model weights' license. */
@@ -270,13 +272,17 @@ async function sizeOf(path: string): Promise<number> {
 }
 
 /** Feed a file on disk into `hash`, in chunks. */
-async function hashFile(path: string, hash: Hash): Promise<void> {
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+async function hashFile(path: string, hash: Hash, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw cancelled();
+  for await (const chunk of createReadStream(path)) {
+    if (signal?.aborted) throw cancelled();
+    hash.update(chunk as Buffer);
+  }
 }
 
-async function fileMatches(path: string, sha256: string): Promise<boolean> {
+async function fileMatches(path: string, sha256: string, signal?: AbortSignal): Promise<boolean> {
   const hash = createHash("sha256");
-  await hashFile(path, hash);
+  await hashFile(path, hash, signal);
   return hash.digest("hex") === sha256.toLowerCase();
 }
 
@@ -520,18 +526,23 @@ export async function extractArchiveMembers(
   }
 }
 
-/** True when an earlier attempt already unpacked every member of an archive, each with the right checksum. */
-async function membersUnpacked(stage: string, members: Array<{ path: string; sha256: string }>): Promise<boolean> {
-  for (const m of members) {
-    const path = join(stage, m.path);
-    if (!existsSync(path) || !(await fileMatches(path, m.sha256))) return false;
+/** Check the files that should remain on disk, including unpacked archive members. */
+async function filesMatch(dir: string, files: ModelFileDigest[], signal?: AbortSignal): Promise<boolean> {
+  for (const file of files) {
+    const path = join(dir, file.path);
+    try {
+      if (!(await stat(path)).isFile() || !(await fileMatches(path, file.sha256, signal))) return false;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw err;
+    }
   }
   return true;
 }
 
 /**
  * Download, verify and install a model. Returns its folder. Safe to call
- * again: an installed model is returned as is.
+ * again: a verified install is reused and damaged files trigger a fresh install.
  *
  * An interrupted download picks up where it stopped on the next call, in
  * this process or a later one: files that finished and verified are kept,
@@ -548,7 +559,8 @@ export async function downloadModel(
   if (!spec) throw new Error(`Unknown local model "${model}"`);
   const root = options.modelDir ?? defaultModelDir();
   const status = modelStatus(model, root);
-  if (status.installed) {
+  const installedFiles = spec.files.flatMap<ModelFileDigest>((file) => file.archive?.members ?? [file]);
+  if (status.installed && (await filesMatch(status.dir, installedFiles, options.signal))) {
     options.onProgress?.(1);
     return status.dir;
   }
@@ -571,7 +583,7 @@ export async function downloadModel(
       // A file only gets its final name once it has verified; check it again
       // anyway, since the folder may come from an earlier version of this code.
       if (existsSync(dest) && !(await fileMatches(dest, f.sha256))) await rm(dest, { force: true });
-      if (existsSync(dest) || (f.archive && (await membersUnpacked(stage, f.archive.members)))) {
+      if (existsSync(dest) || (f.archive && (await filesMatch(stage, f.archive.members, options.signal)))) {
         report(f.bytes ?? (await sizeOf(dest)));
       } else {
         // Named after the checksum, so bytes of a different version are never resumed.
