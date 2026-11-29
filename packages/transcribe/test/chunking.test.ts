@@ -292,6 +292,37 @@ describe("mergePieces", () => {
     ]);
     expect(merged).toEqual([{ startMs: 2000, endMs: 3000, text: "inside" }]);
   });
+
+  it("drops a zero-length or reversed segment that lies wholly outside its piece's audio", () => {
+    const plan = planChunks([], 4, LOCAL_CHUNKING["english-fast"]);
+    const merged = mergePieces([
+      {
+        plan: plan[0],
+        segments: [
+          { start: -1, end: -1, text: "before" },
+          { start: 1, end: 2, text: "inside" },
+          { start: 30, end: 30, text: "Thank you." },
+          { start: 31, end: 30, text: "reversed" },
+        ],
+      },
+    ]);
+    expect(merged).toEqual([{ startMs: 1000, endMs: 2000, text: "inside" }]);
+  });
+
+  it("keeps a zero-length segment inside the audio, and one exactly at its edges", () => {
+    const plan = planChunks([], 4, LOCAL_CHUNKING["english-fast"]);
+    const merged = mergePieces([
+      {
+        plan: plan[0],
+        segments: [
+          { start: 0, end: 0, text: "at the start" },
+          { start: 2, end: 2, text: "inside" },
+          { start: 4, end: 4, text: "at the end" },
+        ],
+      },
+    ]);
+    expect(merged.map((s) => s.text)).toEqual(["at the start", "inside", "at the end"]);
+  });
 });
 
 describe("toTimeline", () => {
@@ -310,6 +341,14 @@ describe("toTimeline", () => {
       [4000, 5500],
       [6000, 7000],
     ]);
+  });
+
+  it("drops a zero-length segment after the end of the recording", () => {
+    const segs = [
+      { start: 1, end: 1.5, text: "hi" },
+      { start: 9, end: 9, text: "bye." },
+    ];
+    expect(toTimeline(segs, 4)).toEqual([{ startMs: 1000, endMs: 1500, text: "hi" }]);
   });
 });
 
