@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { audioInput, fakeServer, hasCommand, tempDir, type FakeServer } from "./helpers.js";
@@ -305,6 +305,51 @@ describe("downloadModel", () => {
     expect(readFileSync(join(dest, "model"), "utf8")).toBe("previous");
   });
 
+  it.runIf(hasCommand("bzip2"))("closes archive and temp file descriptors when extraction is cancelled", async () => {
+    const src = tempDir();
+    const dest = tempDir();
+    const archive = join(src, "model.tar.bz2");
+    const data = Buffer.alloc(8 * 1024 * 1024, 3);
+    writeFileSync(join(src, "model"), data);
+    execFileSync("tar", ["-cjf", archive, "-C", src, "model"]);
+    const realArchive = realpathSync(archive);
+    const realDest = realpathSync(dest);
+
+    for (let i = 0; i < 3; i++) {
+      const controller = new AbortController();
+      const watcher = watch(dest, (_event, name) => {
+        if (name?.endsWith(".tmp")) controller.abort();
+      });
+      try {
+        await expect(extractArchiveMembers(archive, [{ name: "model", path: "model", sha256: sha(data) }], dest, "English", controller.signal))
+          .rejects.toMatchObject({ name: "AbortError" });
+      } finally {
+        watcher.close();
+      }
+      expect(readdirSync(dest)).toEqual([]);
+    }
+
+    if (process.platform === "linux") {
+      const openPaths = readdirSync("/proc/self/fd").flatMap((fd) => {
+        try {
+          return [readlinkSync(`/proc/self/fd/${fd}`)];
+        } catch {
+          return [];
+        }
+      });
+      expect(openPaths.some((p) => p === realArchive || p.startsWith(realDest))).toBe(false);
+    } else if (process.platform === "darwin" && hasCommand("lsof", ["-v"])) {
+      const out = execFileSync("lsof", ["-p", String(process.pid), "-Fn"], { encoding: "utf8" });
+      const openPaths = out
+        .split("\n")
+        .filter((line) => line.startsWith("n"))
+        .map((line) => line.slice(1));
+      expect(openPaths.some((p) => p === realArchive || p.startsWith(realDest))).toBe(false);
+    }
+
+    unlinkSync(archive);
+  });
+
   it("refuses a file larger than its pinned size and leaves no partial folder", async () => {
     pointMultilingualAtServer();
     LOCAL_MODELS.multilingual.files[1].bytes = 100;
@@ -359,6 +404,17 @@ describe("downloadModel", () => {
     const root = tempDir();
     await expect(downloadModel("multilingual", { modelDir: root, signal: ac.signal })).rejects.toMatchObject({ name: "AbortError" });
     expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("keeps an existing resumable staging folder when already aborted", async () => {
+    pointMultilingualAtServer();
+    const root = tempDir();
+    const partial = join(root, ".multilingual.partial-4194305-abcd1234");
+    mkdirSync(partial);
+    writeFileSync(join(partial, "encoder.int8.onnx"), "partial");
+    await expect(downloadModel("multilingual", { modelDir: root, signal: AbortSignal.abort() })).rejects.toMatchObject({ name: "AbortError" });
+    expect(readdirSync(root)).toEqual([".multilingual.partial-4194305-abcd1234"]);
+    expect(readFileSync(join(partial, "encoder.int8.onnx"), "utf8")).toBe("partial");
   });
 });
 
