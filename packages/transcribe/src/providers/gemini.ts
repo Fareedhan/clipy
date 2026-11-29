@@ -33,16 +33,23 @@ const RESPONSE_SCHEMA = {
   required: ["segments"],
 };
 
+/**
+ * One part of a clock string: unsigned decimal digits with an optional
+ * fraction ("5", "05", "2.5", "2.", ".5"). `Number` alone would also take
+ * "0x1E" (30), "0b11", "0o7", "1e2" and signed parts such as the "-30" in
+ * "1:-30" (read as 1*60 - 30 = 30 s).
+ */
+const CLOCK_PART = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+
 /** Seconds as a number, or "SS", "MM:SS", "HH:MM:SS(.ms)" strings the model sometimes writes. */
 const Seconds = z.preprocess((v) => {
   if (typeof v !== "string") return v;
-  // Match the Rust port: each colon-separated part must be a non-blank number,
-  // so "", "1:", ":30" and " : " are rejected rather than read as 0.
-  const parts = v.trim().replace(/s$/, "").split(":");
-  if (parts.length > 3 || parts.some((p) => p.trim() === "")) return v;
-  const nums = parts.map(Number);
-  if (nums.some((p) => !Number.isFinite(p))) return v;
-  return nums.reduce((acc, p) => acc * 60 + p, 0);
+  // Match the Rust port: each colon-separated part must be a plain decimal,
+  // so "", "1:", ":30", " : ", "0x1E" and "1:-30" are rejected rather than
+  // read as some other number of seconds.
+  const parts = v.trim().replace(/s$/, "").split(":").map((p) => p.trim());
+  if (parts.length > 3 || !parts.every((p) => CLOCK_PART.test(p))) return v;
+  return parts.map(Number).reduce((acc, p) => acc * 60 + p, 0);
 }, z.number().finite().nonnegative());
 
 export const GeminiTranscript = z.object({
