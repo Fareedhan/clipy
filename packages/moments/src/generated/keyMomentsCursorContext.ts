@@ -189,7 +189,7 @@ export interface ClickCluster {
     readonly x: number;
     readonly y: number;
     count: number;
-    readonly label: string | null;
+    label: string | null;
 }
 export interface CaptureRect {
     readonly x: number;
@@ -426,6 +426,8 @@ function clusterClicks(events: readonly CursorEvent[], clickElements: readonly C
             Math.hypot((event.x ?? 0) - last.x, (event.y ?? 0) - last.y) <= CLICK_CLUSTER_RADIUS_PX &&
             (!label || !last.label || label === last.label)) {
             last.count += 1;
+            if (!last.label && label)
+                last.label = label;
             continue;
         }
         clusters.push({

@@ -546,6 +546,9 @@ fn cluster_clicks(events: &[&InteractionEvent], elements: &[Label]) -> Vec<Click
                 && same_label
             {
                 last.count += 1;
+                if last.label.is_none() {
+                    last.label = label;
+                }
                 continue;
             }
         }
@@ -752,6 +755,49 @@ fn scroll_bursts(events: &[&InteractionEvent], geometry: &Geometry) -> Vec<Json>
             coords(base, norm)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cluster_clicks, parse_click_elements};
+    use crate::input::{ClickElement, InteractionEvent};
+
+    #[test]
+    fn click_clusters_adopt_first_label_and_split_on_a_different_one() {
+        let events = [
+            (1_000.0, 100.0, 100.0),
+            (1_500.0, 105.0, 102.0),
+            (1_800.0, 102.0, 100.0),
+            (2_000.0, 102.0, 101.0),
+        ]
+        .map(|(time_ms, x, y)| InteractionEvent {
+            kind: "down".into(),
+            time_ms,
+            x: Some(x),
+            y: Some(y),
+            ..InteractionEvent::default()
+        });
+        let elements = [
+            ClickElement {
+                time_ms: 1_500.0,
+                label: Some("Open".into()),
+                ..ClickElement::default()
+            },
+            ClickElement {
+                time_ms: 2_000.0,
+                label: Some("Cancel".into()),
+                ..ClickElement::default()
+            },
+        ];
+        let event_refs: Vec<_> = events.iter().collect();
+        let clusters = cluster_clicks(&event_refs, &parse_click_elements(&elements));
+
+        assert_eq!(clusters.len(), 2);
+        assert_eq!(clusters[0].count, 3);
+        assert_eq!(clusters[0].label.as_deref(), Some("Open"));
+        assert_eq!(clusters[1].count, 1);
+        assert_eq!(clusters[1].label.as_deref(), Some("Cancel"));
+    }
 }
 
 fn scroll_direction(total_x: f64, total_y: f64) -> &'static str {
