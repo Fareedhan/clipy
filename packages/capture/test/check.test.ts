@@ -1,7 +1,11 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkCapture, hasDevice, hasFilter } from "../src/check.js";
 import { looksLikeMacPermissionError, parseProbeJson } from "../src/capture.js";
-import type { Runner } from "../src/proc.js";
+import { createRunner, type Runner } from "../src/proc.js";
+import { listAvfoundation } from "../src/sources.js";
 import { FAKE_FFMPEG, FAKE_FFPROBE } from "./fakeTools.js";
 
 const DEVICES = `Devices:
@@ -80,6 +84,25 @@ describe("checkCapture", () => {
     });
     expect(result.ok).toBe(true);
     expect(result.hints.join(" ")).toMatch(/no ddagrab/);
+  });
+
+  it.skipIf(process.platform === "win32")("reports ffmpeg could not be run when it hangs past the runner timeout", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "clipy-hung-ffmpeg-"));
+    try {
+      const hungFfmpeg = join(dir, "ffmpeg");
+      writeFileSync(hungFfmpeg, "#!/bin/sh\nexec sleep 10\n");
+      chmodSync(hungFfmpeg, 0o755);
+
+      const env = { PATH: process.env.PATH, CLIPY_FFMPEG: hungFfmpeg, CLIPY_FFPROBE: FAKE_FFPROBE, DISPLAY: ":0" };
+      const run = createRunner(50);
+      const result = await checkCapture("linux", { env, run });
+      expect(result.ok).toBe(false);
+      expect(result.ffmpeg).toBe(hungFfmpeg);
+      expect(result.problems).toEqual([`ffmpeg at ${hungFfmpeg} could not be run`]);
+      expect(await listAvfoundation(run, env)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

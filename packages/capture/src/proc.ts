@@ -9,7 +9,7 @@ export function currentPlatform(): Platform {
   throw new Error(`@clipy/capture supports macOS, Windows and Linux, not ${p}`);
 }
 
-/** What a command returned; `status` is null when it could not run at all. */
+/** What a command returned; `status` is null when it could not run, timed out, or was killed. */
 export interface RunResult {
   status: number | null;
   stdout: string;
@@ -18,21 +18,25 @@ export interface RunResult {
 
 export type Runner = (cmd: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<RunResult>;
 
-export const realRunner: Runner = (cmd, args, env = process.env) =>
-  new Promise((resolve) => {
-    execFile(
-      cmd,
-      args,
-      { env, encoding: "utf8", timeout: 15_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
-      (error, stdout, stderr) => {
-        const code = error ? (error as NodeJS.ErrnoException & { code?: unknown }).code : 0;
-        // A non-zero exit still has output worth parsing (ffmpeg -list_devices
-        // always exits 1); only a spawn failure means the command is missing.
-        const status = typeof code === "number" ? code : error ? (typeof code === "string" ? null : 1) : 0;
-        resolve({ status, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-      },
-    );
-  });
+export function createRunner(timeoutMs = 15_000): Runner {
+  return (cmd, args, env = process.env) =>
+    new Promise((resolve) => {
+      execFile(
+        cmd,
+        args,
+        { env, encoding: "utf8", timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+        (error, stdout, stderr) => {
+          const code = error ? (error as NodeJS.ErrnoException & { code?: unknown }).code : 0;
+          // A non-zero exit still has output worth parsing (ffmpeg -list_devices
+          // always exits 1); only a missing binary, timeout, or signal yields null.
+          const status = typeof code === "number" ? code : null;
+          resolve({ status, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+        },
+      );
+    });
+}
+
+export const realRunner: Runner = createRunner();
 
 /** Look a program up on PATH (and PATHEXT on Windows) without spawning it. */
 export function findExecutable(name: string, platform: Platform = currentPlatform(), env: NodeJS.ProcessEnv = process.env): string | null {
