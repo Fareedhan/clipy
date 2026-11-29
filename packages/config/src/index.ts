@@ -138,6 +138,14 @@ function readStored(path: string): StoredFile {
     const where = position ? ` at ${lineAndColumn(text, Number(position))}` : "";
     throw new ConfigError(`The config file ${path} is not valid JSON${where}.`);
   }
+  if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+    const version = (raw as Record<string, unknown>).version;
+    if (typeof version === "number" && version > 1) {
+      throw new ConfigError(
+        `The config file ${path} was saved by a newer version of Clipy Local (file version: ${version}). Update Clipy Local before using this config file.`,
+      );
+    }
+  }
   const parsed = storedConfigSchema.safeParse(raw);
   if (!parsed.success) {
     throw new ConfigError(`The config file ${path} has an invalid setting: ${describeIssues(parsed.error)}.`);
