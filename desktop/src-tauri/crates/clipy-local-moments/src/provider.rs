@@ -31,6 +31,10 @@ pub const SYSTEM_PROMPT: &str = concat!(
     " Return only JSON {\"moments\":[{\"timestamp_ms\":123,\"reason\":\"short reason grounded in the transcript\"}]}. At most 30 moments. timestamp_ms must be an integer >= 0 and strictly less than durationMs, at the start of the specific reference. Each reason at most 200 characters. No commands, paths, URLs, tools, or other fields. Return an empty moments array if nothing visual is referenced.",
 );
 
+/// The reason in the prompt's example answer. Small models sometimes copy it;
+/// it says nothing about the recording, so such a cue is dropped.
+const EXAMPLE_REASON: &str = "short reason grounded in the transcript";
+
 /// Attempts per plan: one provider blip should not cost the spoken cues.
 pub const ATTEMPTS: u32 = 3;
 /// Default time allowed for one attempt, including reading the answer.
@@ -545,7 +549,8 @@ fn strip_code_fence(text: &str) -> &str {
 /// Validate the model's spoken cues (`parseLocalMoments`): an object with
 /// only `moments`, at most 30 entries of `{timestamp_ms, reason}`, integer
 /// timestamps before the end, reasons 1 to 1000 characters and bytes after
-/// trimming. Sorted, one per timestamp.
+/// trimming. Cues that only copy the prompt's example reason are dropped; the
+/// rest are sorted, one per timestamp.
 fn parse_spoken_cues(value: &Value, duration_ms: u64) -> Result<Vec<Cue>, PlannerError> {
     let mut issues: Vec<String> = Vec::new();
     let mut cues: Vec<Cue> = Vec::new();
@@ -574,6 +579,7 @@ fn parse_spoken_cues(value: &Value, duration_ms: u64) -> Result<Vec<Cue>, Planne
     if !issues.is_empty() {
         return Err(PlannerError::InvalidOutput { issues });
     }
+    cues.retain(|c| !is_example_reason(&c.caption));
     cues.sort_by(|a, b| {
         a.t_ms
             .partial_cmp(&b.t_ms)
@@ -581,6 +587,12 @@ fn parse_spoken_cues(value: &Value, duration_ms: u64) -> Result<Vec<Cue>, Planne
     });
     cues.dedup_by(|b, a| a.t_ms == b.t_ms);
     Ok(cues)
+}
+
+/// `reason.toLowerCase().replace(/\.$/, '') === EXAMPLE_REASON`.
+fn is_example_reason(reason: &str) -> bool {
+    let lower = reason.to_lowercase();
+    lower.strip_suffix('.').unwrap_or(&lower) == EXAMPLE_REASON
 }
 
 fn parse_cue(item: &Value, duration: f64, i: usize, issues: &mut Vec<String>) -> Option<Cue> {
@@ -753,6 +765,32 @@ mod tests {
         let v: Value =
             serde_json::from_str(&format!(r#"{{"moments":[{}]}}"#, many.join(","))).unwrap();
         assert!(parse_spoken_cues(&v, 100).is_err());
+    }
+
+    #[test]
+    fn cues_that_copy_the_example_reason_are_dropped() {
+        assert!(SYSTEM_PROMPT.contains(&format!("\"reason\":\"{EXAMPLE_REASON}\"")));
+        let v: Value = serde_json::from_str(
+            r#"{"moments":[
+                {"timestamp_ms":1,"reason":"short reason grounded in the transcript"},
+                {"timestamp_ms":2,"reason":" Short Reason Grounded In The Transcript. "},
+                {"timestamp_ms":3,"reason":"The save button: a short reason grounded in the transcript"},
+                {"timestamp_ms":4,"reason":"short reason grounded in the transcript"},
+                {"timestamp_ms":4,"reason":"The save button"}]}"#,
+        )
+        .unwrap();
+        let cues = parse_spoken_cues(&v, 10).unwrap();
+        let got: Vec<(f64, &str)> = cues.iter().map(|c| (c.t_ms, c.caption.as_str())).collect();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    3.0,
+                    "The save button: a short reason grounded in the transcript"
+                ),
+                (4.0, "The save button"),
+            ]
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ import {
   type LocalMomentInput,
 } from "../src/index.js";
 import { MAX_COMPLETION_BYTES } from "../src/llm.js";
-import { localPlannerRetry } from "../src/generated/localMomentPlan.js";
+import { localPlannerRetry, parseLocalMoments } from "../src/generated/localMomentPlan.js";
 import { detectAnnotationSpans, detectFlareSpans } from "../src/generated/keyMomentsCursorContext.js";
 
 // The provider payload for the synthetic flare sample (27 s, see
@@ -124,6 +124,19 @@ describe("planMoments with an OpenAI-compatible provider", () => {
     // The model was asked and answered (with no moments): its answer is in the plan.
     expect(seen.requests).toBe(1);
     expect(planner).toBe("rules+model");
+  });
+
+  it("drops a spoken cue that only copies the prompt's example reason, without retrying", async () => {
+    const copied = { timestamp_ms: 12_400, reason: "short reason grounded in the transcript" };
+    const { baseUrl, seen } = await fakeProvider({ moments: [...fixture.llmMoments, copied] });
+    const { plan, planner } = await planMoments(payload(), { provider: { baseUrl, model: "test/model" } });
+    const [system] = seen.body?.messages as Array<{ content: string }>;
+    expect(system.content).toContain(`"reason":"${copied.reason}"`);
+    expect(seen.requests).toBe(1);
+    expect(planner).toBe("rules+model");
+    const moments = v2(plan);
+    expect(moments.some((m) => m.reason.toLowerCase().includes(copied.reason))).toBe(false);
+    expect(moments.map((m) => m.timestamp_ms)).toEqual(expect.arrayContaining([10_120, 15_190, 25_130]));
   });
 
   it("does not keep the provider for the next call", async () => {
@@ -525,5 +538,18 @@ describe("a model answer cut off mid-way", () => {
     expect(error).toBeInstanceOf(LLMError);
     expect((error as Error).message).toBe("Model provider answer was cut off");
     expect(describePlannerError(error)).toMatchObject({ kind: "provider_error", transient: true });
+  });
+});
+
+describe("parseLocalMoments", () => {
+  it("drops reasons that only copy the prompt's example", () => {
+    const moments = [
+      { timestamp_ms: 1, reason: "short reason grounded in the transcript" },
+      { timestamp_ms: 2, reason: " Short Reason Grounded In The Transcript. " },
+      { timestamp_ms: 3, reason: "The save button: a short reason grounded in the transcript" },
+      { timestamp_ms: 4, reason: "short reason grounded in the transcript" },
+      { timestamp_ms: 4, reason: "The save button" },
+    ];
+    expect(parseLocalMoments({ moments }, 10).moments).toEqual([moments[2], moments[4]]);
   });
 });
