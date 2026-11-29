@@ -262,13 +262,18 @@ export async function transcribeLocal(
     }
   }
   timed.sort((x, y) => x.t - y.t);
-  const segments = toTimeline([
-    ...groupTokensIntoSegments(
-      timed.map((x) => x.token),
-      timed.map((x) => x.t),
-    ),
-    ...wholePieces,
-  ]);
+  // A segment ends a short tail after its last token's start, which runs past
+  // the audio when speech goes on to the end, so it is cut at the end.
+  const segments = toTimeline(
+    [
+      ...groupTokensIntoSegments(
+        timed.map((x) => x.token),
+        timed.map((x) => x.t),
+      ),
+      ...wholePieces,
+    ],
+    total,
+  );
   if (withSpeech.length > 0 && succeeded === 0) {
     throw new Error("Local transcription failed on every part of this recording.");
   }
