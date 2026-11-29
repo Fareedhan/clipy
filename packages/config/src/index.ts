@@ -27,8 +27,8 @@
  * Telemetry is always off in this edition.
  */
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { PROVIDER_BASE_URLS, type ModelProvider } from "@clipy/moments";
 import { ConfigError } from "./errors.js";
 import { configPath, envValue } from "./paths.js";
@@ -383,6 +383,16 @@ export function explainConfig(env: NodeJS.ProcessEnv = process.env): ConfigExpla
   return { model: model.sources, transcription: transcription.sources, notes: [...model.notes, ...transcription.notes] };
 }
 
+/** The file a save writes: `path`, or what it points to when it is a symlink. */
+function saveTarget(path: string): string {
+  let target = path;
+  // readStored has already rejected a loop of links.
+  while (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    target = resolve(realpathSync(dirname(target)), readlinkSync(target));
+  }
+  return target;
+}
+
 /**
  * Update the settings file. Each top-level field in `patch` replaces the saved
  * one whole (`model: null` clears the provider); fields left out, or
@@ -399,12 +409,13 @@ export function saveConfig(patch: Partial<StoredConfig>, env: NodeJS.ProcessEnv 
   const parsed = storedConfigSchema.safeParse(next);
   if (!parsed.success) throw new ConfigError(`Cannot save settings: ${describeIssues(parsed.error)}.`);
 
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  const target = saveTarget(path);
+  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+  const temp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     writeFileSync(temp, `${JSON.stringify(parsed.data, null, 2)}\n`, { mode: 0o600 });
     chmodSync(temp, 0o600);
-    renameSync(temp, path);
+    renameSync(temp, target);
   } catch (error) {
     rmSync(temp, { force: true });
     const code = (error as NodeJS.ErrnoException).code;
