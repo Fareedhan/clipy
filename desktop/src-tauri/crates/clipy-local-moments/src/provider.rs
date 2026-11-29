@@ -511,7 +511,8 @@ async fn one_attempt(
         bytes.extend_from_slice(&chunk);
     }
     let text = String::from_utf8_lossy(&bytes);
-    let completion: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let completion: Value =
+        serde_json::from_str(&text).map_err(|_| PlannerError::Unparseable { status })?;
     let content = &completion["choices"][0]["message"]["content"];
     let text = match content {
         Value::String(s) if !s.is_empty() => s.as_str(),

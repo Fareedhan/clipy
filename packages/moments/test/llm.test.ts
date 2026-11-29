@@ -259,4 +259,32 @@ describe("chatJSON", () => {
     expect(llmErr.transient).toBe(true);
     expect(llmErr.upstreamStatus).toBe(200);
   });
+
+  it("throws unparseable error on an HTTP 200 body that is not JSON", async () => {
+    const server = await createMockServer((_req, res) => {
+      res.setHeader("Content-Type", "text/html");
+      res.end("<html>502 Bad Gateway</html>");
+    });
+
+    const provider: ModelProvider = { baseUrl: server.baseUrl, model: "test-model" };
+    const error = await withModelProvider(provider, () => chatJSON(defaultOpts)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(LLMError);
+    expect(error).toMatchObject({ message: MODEL_ERROR.unparseable, transient: true, upstreamStatus: 200 });
+  });
+
+  it.each([
+    ["content parts", [{ type: "text", text: "{}" }]],
+    ["an array holding the JSON text", ['{"moments":[]}']],
+    ["an object", { text: "{}" }],
+    ["a number", 5],
+    ["true", true],
+  ])("throws unparseable error when the content is %s, not a string", async (_name, content) => {
+    const server = await createMockServer((_req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    });
+
+    const provider: ModelProvider = { baseUrl: server.baseUrl, model: "test-model" };
+    await expect(withModelProvider(provider, () => chatJSON(defaultOpts))).rejects.toThrow(MODEL_ERROR.unparseable);
+  });
 });
