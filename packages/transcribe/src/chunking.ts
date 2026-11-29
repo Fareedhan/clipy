@@ -307,7 +307,9 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner = " "): Relati
       .map((w) => w.text.trim())
       .filter(Boolean)
       .join(joiner)
-      .replace(/\s+([,.!?;:])/g, "$1")
+      // Punctuation sent as its own word ("Yes" ",") joins the word before it.
+      // A word that only starts with a dot (".env", ".NET", ".5") keeps its space.
+      .replace(/\s+([,.!?;:]+)(?=\s|$)/g, "$1")
       .trim();
     if (text) {
       segs.push({
