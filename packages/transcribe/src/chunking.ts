@@ -225,7 +225,9 @@ const TOKEN_TAIL_SEC = 0.4;
 export function groupTokensIntoSegments(tokens: string[], timestamps: number[]): RelativeSegment[] {
   const segs: RelativeSegment[] = [];
   let cur: string[] = [];
-  let segStart = timestamps[0] ?? 0;
+  const finiteOr = (value: number | undefined, fallback: number) =>
+    typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  let segStart = finiteOr(timestamps[0], 0);
   let prev = segStart;
   const flush = () => {
     const text = cur.join("").replace(/\s+/g, " ").trim();
@@ -234,7 +236,8 @@ export function groupTokensIntoSegments(tokens: string[], timestamps: number[]):
   };
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
-    const t = typeof timestamps[i] === "number" && Number.isFinite(timestamps[i]) ? timestamps[i] : prev;
+    if (cur.length === 0 && !token.trim()) continue;
+    const t = finiteOr(timestamps[i], prev);
     if (cur.length > 0 && !/[\p{L}\p{N}]/u.test(token)) {
       cur.push(token);
       continue;

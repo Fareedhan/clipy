@@ -374,6 +374,22 @@ describe("grouping", () => {
     expect(segs.map((s) => s.text)).toEqual([`a${" w".repeat(36)}x`, "w w w"]);
   });
 
+  it("ignores non-finite initial timestamps instead of producing NaN segments", () => {
+    const segs = groupTokensIntoSegments([" Hello", " world"], [Number.NaN, 0.5]);
+    expect(segs).toEqual([{ start: 0, end: 0.9, text: "Hello world" }]);
+
+    const infSegs = groupTokensIntoSegments([" Hello", " world"], [Number.POSITIVE_INFINITY, 0.5]);
+    expect(infSegs).toEqual([{ start: 0, end: 0.9, text: "Hello world" }]);
+  });
+
+  it("skips leading empty or whitespace-only tokens before anchoring a segment start", () => {
+    const segs = groupTokensIntoSegments(["", " ", "Hello", " world"], [0, 0.1, 0.5, 0.8]);
+    expect(segs).toHaveLength(1);
+    expect(segs[0].start).toBe(0.5);
+    expect(segs[0].end).toBeCloseTo(1.2);
+    expect(segs[0].text).toBe("Hello world");
+  });
+
   it("assigns each token to the piece whose core holds it", () => {
     const [a, b] = planChunks([{ startSec: 129, endSec: 131 }], 250, LOCAL_CHUNKING["english-fast"]);
     // A sentence running across the cut at 130 s, seen by both pieces.
