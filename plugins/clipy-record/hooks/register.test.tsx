@@ -31,6 +31,8 @@ type Cli = {
   status?: string
   /** Claude Code refuses the prompt the band submits. */
   submitDeny?: string
+  /** Claude Code holds each prompt until the test answers it, as when it queues one behind a turn. */
+  holdSubmit?: true
   /** Screens: the host app's bundle id, what `lsappinfo find` prints, and `clipy sources --json`. */
   bundle?: string
   find?: string
@@ -41,10 +43,21 @@ type Cli = {
 
 const ran = (o: Out) => ({ value: { ...o, isStdoutTruncated: false, isStderrTruncated: false } })
 
+/** How Claude Code finally answers a prompt it held: sent, dropped from its queue, or the submit fails. */
+type Submitted = { text: string } | { drop: string } | { fail: string }
+type Held = { text: string; answer: (a: Submitted) => void }
+
+/** A prompt Claude Code holds until the test answers it. */
+const hold = (held: Held[], text: string) =>
+  new Promise<{ text: string } | { drop: string }>((resolve, reject) =>
+    held.push({ text, answer: a => ('fail' in a ? reject(new Error(a.fail)) : resolve(a)) }),
+  )
+
 /** The host beneath the mod: a Mac, a data folder, and a clipy that answers as told. */
 function host(on: On, cli: Cli, platform: 'macos' | 'linux' = 'macos') {
   const calls: string[][] = []
   const prompts: string[] = []
+  const held: Held[] = []
   const clock = mock.clock(on)
   // Paths Clipy trashed: a cancel in the app removes the take's folder.
   const gone: string[] = []
@@ -93,10 +106,11 @@ function host(on: On, cli: Cli, platform: 'macos' | 'linux' = 'macos') {
   })
   on('prompt.submit', (_, e) => {
     if (cli.submitDeny) return { drop: cli.submitDeny }
+    if (cli.holdSubmit) return hold(held, e.text)
     prompts.push(e.text)
     return { text: e.text }
   })
-  return { calls, prompts, clock, gone }
+  return { calls, prompts, held, clock, gone }
 }
 
 test('record, watch the timer, stop and hand the AREC to Claude', async ($, on) => {
@@ -462,7 +476,10 @@ function cloudHost(
     // The server's clock when Record is pressed: 09:30, after the old take and before the new ones.
     return { value: { status, ok: status < 300, headers: { date: 'Fri, 27 Nov 2026 09:30:00 GMT' }, text } }
   })
+  // Set `submit.hold` and each prompt waits in `submit.held` until the test answers it.
+  const submit = { hold: false, held: [] as Held[] }
   on('prompt.submit', (_, e) => {
+    if (submit.hold) return hold(submit.held, e.text)
     prompts.push(e.text)
     return { text: e.text }
   })
@@ -472,7 +489,7 @@ function cloudHost(
     return { value: undefined }
   })
   const add = (r: Rec) => library.unshift(r)
-  return { library, prompts, runs, auth, clock, add, answers, toasts, login, signinBodies, vars }
+  return { library, prompts, runs, auth, clock, add, answers, toasts, login, signinBodies, vars, submit }
 }
 
 test('a local session keeps the plain band and the plain Record button', async ($, on) => {
@@ -777,6 +794,107 @@ test('a prompt Claude Code refuses leaves the path in the band instead of losing
   await ui.press({ key: 'stop' })
   expect((await ui.find({ type: 'Text', text: /could not be sent to Claude/ }))?.text).toContain('a turn is running')
   expect((await ui.find({ type: 'Text', text: /Paste this into the prompt/ }))?.text).toContain('/recordings/take/recording.arec')
+  await ui.unmount()
+})
+
+// Claude Code can hold a prompt and drop it much later, or the submit can fail outright.
+const LATE: Submitted[] = [{ drop: 'removed from queue' }, { fail: 'the turn was interrupted' }]
+const stopAt = (arec: string): Out => ({ exitCode: 0, stdout: JSON.stringify({ arec, state: 'stopped' }), stderr: '' })
+
+test('a prompt refused after the next take starts leaves that take its controls and checks', async ($, on) => {
+  const cli: Cli = { version: '0.20.0', holdSubmit: true }
+  const { calls, held, clock } = host(on, cli)
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(JSON.stringify(e))
+    return { value: undefined }
+  })
+  const checks = () => calls.filter(c => c.join(' ').includes('session status')).length
+  for (const late of LATE) {
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    cli.stop = stopAt('/recordings/a/recording.arec')
+    await ui.press({ key: 'record' })
+    await ui.press({ key: 'stop' })
+    expect(held).toHaveLength(1)
+
+    calls.length = 0
+    await ui.press({ key: 'record' })
+    await clock.advance(3_000)
+    expect(await ui.find({ key: 'stop' })).toBeDefined()
+    expect(checks()).toBe(1)
+
+    held.shift()!.answer(late)
+    await clock.advance(3_000)
+    expect(await ui.find({ key: 'stop' })).toBeDefined()
+    expect(await ui.find({ key: 'cancel' })).toBeDefined()
+    expect((await ui.find({ type: 'Text', text: /0:06/ }))?.text).toContain('0:06')
+    expect(checks()).toBe(2)
+    expect(calls.some(c => c.join(' ').includes('session abort'))).toBe(false)
+    // The first take's path is not lost: a toast says where it is.
+    expect(toasts.at(-1)).toContain('/recordings/a/recording.arec')
+
+    await ui.press({ key: 'cancel' })
+    await ui.unmount()
+  }
+})
+
+test('a prompt refused late never replaces the newer take’s own recovery path', async ($, on) => {
+  const cli: Cli = { version: '0.20.0', holdSubmit: true }
+  const { held, clock } = host(on, cli)
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(JSON.stringify(e))
+    return { value: undefined }
+  })
+  for (const late of LATE) {
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    cli.stop = stopAt('/recordings/a/recording.arec')
+    await ui.press({ key: 'record' })
+    await ui.press({ key: 'stop' })
+    cli.stop = stopAt('/recordings/b/recording.arec')
+    await ui.press({ key: 'record' })
+    await ui.press({ key: 'stop' })
+    expect(held).toHaveLength(2)
+
+    // The newer take is refused first and shows its own path ...
+    held[1]!.answer({ drop: 'a turn is running' })
+    await clock.advance(1_000)
+    expect((await ui.find({ type: 'Text', text: /Paste this into the prompt/ }))?.text).toContain('/recordings/b/')
+
+    // ... and the older one, refused later, keeps it there.
+    held[0]!.answer(late)
+    await clock.advance(1_000)
+    expect((await ui.find({ type: 'Text', text: /Paste this into the prompt/ }))?.text).toContain('/recordings/b/')
+    expect(toasts.at(-1)).toContain('/recordings/a/recording.arec')
+    held.length = 0
+    await ui.unmount()
+  }
+})
+
+test('cloud: a link refused after the next wait starts leaves that wait running', async ($, on) => {
+  const { clock, add, submit, toasts } = cloudHost(on)
+  submit.hold = true
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  for (const [i, late] of LATE.entries()) {
+    await ui.press({ key: 'record' })
+    add({ id: `first${i}`, createdAt: `2026-11-27T10:0${i}:00.000Z`, stage: 'ready', agentReadiness: 'complete' })
+    await clock.advance(5_000)
+    expect(submit.held).toHaveLength(1)
+
+    await ui.press({ key: 'record' })
+    submit.held.shift()!.answer(late)
+    await clock.advance(1_000)
+    expect(await ui.find({ key: 'send' })).toBeDefined()
+    expect(await ui.find({ key: 'cancel' })).toBeDefined()
+    expect(toasts.at(-1)).toContain(`https://clipy.online/video/first${i}`)
+
+    // The newer wait still checks the library and sends its own recording.
+    add({ id: `second${i}`, createdAt: `2026-11-27T10:0${i}:30.000Z`, stage: 'ready', agentReadiness: 'complete' })
+    await clock.advance(5_000)
+    expect(submit.held.map(h => h.text).join()).toContain(`second${i}`)
+    submit.held.shift()!.answer({ text: '' })
+    await clock.advance(1_000)
+  }
   await ui.unmount()
 })
 

@@ -220,10 +220,28 @@ async function sendLink($: $, id: string): Promise<void> {
   submitOrSay($, cloudPrompt(id), `https://clipy.online/video/${id}`)
 }
 
-/** Sends the prompt; if Claude Code refuses it, the band says so and where the recording is. */
+// Counts the prompts handed to Claude, so a late refusal can tell whether it is still the newest.
+let submissions = 0
+
+/**
+ * Sends the prompt; if Claude Code refuses it, the band says so and where the recording is.
+ * Claude Code can hold a prompt and drop it much later, after another take has started or
+ * finished: that refusal never touches the newer take, and says where its recording is in a toast.
+ */
 export function submitOrSay($: $, text: string, where: string): void {
-  const notSent = (why: string) =>
-    fail($, `The recording is ready but could not be sent to Claude (${why}).`, `Paste this into the prompt: ${where}`)
+  const mine = ++submissions
+  const notSent = async (why: string) => {
+    const error = `The recording is ready but could not be sent to Claude (${why}).`
+    const hint = `Paste this into the prompt: ${where}`
+    // Checked and written in one update, so a Record pressed meanwhile wins.
+    let shown = false
+    await update($, recording, (st): RecordState => {
+      if (mine !== submissions || st.phase !== 'idle') return st
+      shown = true
+      return { ...IDLE, error, hint }
+    })
+    if (!shown) $.ui.toast(`An earlier recording could not be sent to Claude (${why}). ${hint}`)
+  }
   void $.prompt.submit({ text }).then(
     async result => {
       if (result.drop) await notSent(result.drop)
