@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { throwIfAborted } from "../audio.js";
 import { groupWordsIntoSegments, toTimeline, type TimedWord } from "../chunking.js";
 import type { AudioInput, EngineOutput } from "./common.js";
-import { joinUrl, ProviderError, requestJson, sleep } from "./http.js";
+import { joinUrl, ProviderError, requestJson, sleep, tryPollJson } from "./http.js";
 
 export const REVAI_BASE_URL = "https://api.rev.ai";
 
@@ -111,6 +111,7 @@ export async function transcribeRevAI(
   const clock = new AbortController();
   const timer = setTimeout(() => clock.abort(), timeoutMs);
   const pollSignal = input.signal ? AbortSignal.any([input.signal, clock.signal]) : clock.signal;
+  const pollFailures = { count: 0 };
   try {
     while (job.status !== "transcribed") {
       if (job.status === "failed") throw new ProviderError(provider, undefined, "the provider reported an error for this audio");
@@ -119,7 +120,9 @@ export async function transcribeRevAI(
       }
       try {
         await sleep(pollMs, pollSignal);
-        const next = Job.safeParse(await requestJson(provider, jobUrl, { headers: auth }, pollSignal));
+        const raw = await tryPollJson(provider, jobUrl, { headers: auth }, pollSignal, pollFailures);
+        if (raw === null) continue;
+        const next = Job.safeParse(raw);
         if (!next.success) throw new ProviderError(provider, 200, "unexpected answer shape");
         job = next.data;
       } catch (err) {

@@ -450,6 +450,49 @@ describe("assemblyai", () => {
     server = await fakeServer((_req, res) => json(res, { error: SECRET_TEXT }, 401));
     await expectSafeError(transcribeAssemblyAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }), "assemblyai", 401);
   });
+
+  it("survives transient HTTP errors while polling and resets the streak after a good poll", async () => {
+    const replies = [503, 429, "processing", 502, 502, 502, 502, "completed"] as const;
+    let polls = 0;
+    server = await fakeServer((req, res) => {
+      if (req.url === "/v2/upload") return json(res, { upload_url: "u" });
+      if (req.url === "/v2/transcript" && req.method === "POST") return json(res, { id: "t-retry", status: "queued" });
+      if (req.url === "/v2/transcript/t-retry") {
+        const reply = replies[polls++];
+        if (typeof reply === "number") return json(res, { error: SECRET_TEXT }, reply);
+        if (reply === "completed") return json(res, { id: "t-retry", status: "completed", utterances: [{ text: "Recovered.", start: 0, end: 800 }] });
+        return json(res, { id: "t-retry", status: "processing" });
+      }
+      json(res, {}, 404);
+    });
+    const r = await transcribeAssemblyAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 });
+    expect(r.segments).toEqual([{ startMs: 0, endMs: 800, text: "Recovered." }]);
+    expect(polls).toBe(replies.length);
+  });
+
+  it("fails immediately on non-transient HTTP 401 while polling", async () => {
+    let polls = 0;
+    server = await fakeServer((req, res) => {
+      if (req.url === "/v2/upload") return json(res, { upload_url: "u" });
+      if (req.url === "/v2/transcript" && req.method === "POST") return json(res, { id: "t-401", status: "queued" });
+      polls++;
+      return json(res, { error: SECRET_TEXT }, 401);
+    });
+    await expectSafeError(transcribeAssemblyAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 }), "assemblyai", 401);
+    expect(polls).toBe(1);
+  });
+
+  it("fails once consecutive transient polling errors reach the limit", async () => {
+    let polls = 0;
+    server = await fakeServer((req, res) => {
+      if (req.url === "/v2/upload") return json(res, { upload_url: "u" });
+      if (req.url === "/v2/transcript" && req.method === "POST") return json(res, { id: "t-503", status: "queued" });
+      polls++;
+      return json(res, { error: SECRET_TEXT }, 503);
+    });
+    await expectSafeError(transcribeAssemblyAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 }), "assemblyai", 503);
+    expect(polls).toBe(5);
+  });
 });
 
 describe("elevenlabs", () => {
@@ -1130,5 +1173,47 @@ describe("revai", () => {
     expect((err as Error).message).toMatch(/revai.*timed out/);
     expect(Date.now() - t0).toBeLessThan(1000);
     expect(server.requests).toHaveLength(1);
+  });
+
+  it("survives transient HTTP errors while polling", async () => {
+    const replies = [502, 429, "in_progress", 503, "transcribed"] as const;
+    let polls = 0;
+    server = await fakeServer((req, res) => {
+      if (req.url === "/speechtotext/v1/jobs" && req.method === "POST") return json(res, { id: "rev-retry", status: "in_progress" });
+      if (req.url === "/speechtotext/v1/jobs/rev-retry" && req.method === "GET") {
+        const reply = replies[polls++];
+        if (typeof reply === "number") return json(res, { title: SECRET_TEXT }, reply);
+        return json(res, { id: "rev-retry", status: reply });
+      }
+      if (req.url === "/speechtotext/v1/jobs/rev-retry/transcript") {
+        return json(res, { monologues: [{ speaker: 0, elements: [{ type: "text", value: "Ok", ts: 0, end_ts: 0.8 }] }] });
+      }
+      json(res, {}, 404);
+    });
+    const r = await transcribeRevAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 });
+    expect(r.segments).toEqual([{ startMs: 0, endMs: 800, text: "Ok" }]);
+    expect(polls).toBe(replies.length);
+  });
+
+  it("fails immediately on non-transient HTTP 401 while polling", async () => {
+    let polls = 0;
+    server = await fakeServer((req, res) => {
+      if (req.url === "/speechtotext/v1/jobs" && req.method === "POST") return json(res, { id: "rev-401", status: "in_progress" });
+      polls++;
+      return json(res, { title: SECRET_TEXT }, 401);
+    });
+    await expectSafeError(transcribeRevAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 }), "revai", 401);
+    expect(polls).toBe(1);
+  });
+
+  it("fails once consecutive transient polling errors reach the limit", async () => {
+    let polls = 0;
+    server = await fakeServer((req, res) => {
+      if (req.url === "/speechtotext/v1/jobs" && req.method === "POST") return json(res, { id: "rev-503", status: "in_progress" });
+      polls++;
+      return json(res, { title: SECRET_TEXT }, 503);
+    });
+    await expectSafeError(transcribeRevAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 }), "revai", 503);
+    expect(polls).toBe(5);
   });
 });
