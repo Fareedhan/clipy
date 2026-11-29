@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "use-intl";
 import { ClipyWordmark } from "../components/ClipyWordmark";
 import { groupTranscriptLines } from "../lib/transcriptLines";
 import {
+  onLocalRecordingProgress,
   readLocalRecording,
   revealLocalRecordingFile,
   updateOpenLocalArec,
@@ -62,21 +63,31 @@ export default function Viewer() {
 
   useEffect(() => {
     let disposed = false;
+    let timer: number | undefined;
     const load = () => {
       readLocalRecording(id)
         .then((value) => {
           if (disposed) return;
           setRecording(value);
           setError(null);
-          if (value.stage !== "ready" && value.stage !== "failed") window.setTimeout(load, 3000);
+          // One poll at a time: a progress event can call load while a poll is pending.
+          window.clearTimeout(timer);
+          if (value.stage !== "ready" && value.stage !== "failed") timer = window.setTimeout(load, 3000);
         })
         .catch((err) => {
           if (!disposed) setError(String(err));
         });
     };
     load();
+    // Polling stops at "ready" or "failed", and reopening this recording only
+    // focuses this window, so a Retry would otherwise never reach it.
+    const unlisten = onLocalRecordingProgress((status) => {
+      if (!disposed && status.id === id) load();
+    });
     return () => {
       disposed = true;
+      window.clearTimeout(timer);
+      void unlisten.then((stop) => stop());
     };
   }, [id]);
 
