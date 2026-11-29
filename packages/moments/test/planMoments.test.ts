@@ -527,3 +527,80 @@ describe("a model answer cut off mid-way", () => {
     expect(describePlannerError(error)).toMatchObject({ kind: "provider_error", transient: true });
   });
 });
+
+describe("flare pointer coordinates", () => {
+  const move = (time_ms: number, x: number, y = 40) => ({ kind: "move" as const, time_ms, x, y });
+  const ctrl = (kind: "key_down" | "key_up", time_ms: number) => ({ kind, time_ms, key_code: 59 });
+
+  const flareInput = (
+    interactions: LocalMomentInput["interactions"],
+    transcript: LocalMomentInput["transcript"] = [],
+  ): LocalMomentInput => ({
+    schemaVersion: 2,
+    durationMs: 4000,
+    transcript,
+    interactions,
+    clickElements: [],
+    interactionSelection: "bounded sample; full stream retained locally",
+    capture: { x: 0, y: 0, width: 200, height: 200 },
+  });
+
+  it("uses the last known pointer position at the frame even when a late move follows it", async () => {
+    for (const lateX of [40, 180, 240]) {
+      const { plan } = await planMoments(
+        flareInput([move(0, 40), ctrl("key_down", 500), move(2990, lateX), ctrl("key_up", 3000)]),
+      );
+      const flare = v2(plan).find((m) => m.source === "flare");
+      expect(flare).toMatchObject({ timestamp_ms: 620, frame_at_ms: 2880, x: 0.2, y: 0.2 });
+    }
+  });
+
+  it("ignores a closer post-frame move when an earlier move exists before the frame", async () => {
+    const { plan } = await planMoments(
+      flareInput([move(2000, 40), ctrl("key_down", 500), move(2990, 180), ctrl("key_up", 3000)]),
+    );
+    const flare = v2(plan).find((m) => m.source === "flare");
+    expect(flare).toMatchObject({ timestamp_ms: 620, frame_at_ms: 2880, x: 0.2, y: 0.2 });
+  });
+
+  it("keeps the pre-frame pointer position for narrated flares with a late move", async () => {
+    const transcript = [{ startMs: 1400, endMs: 2200, text: "this button" }];
+    for (const lateX of [180, 240]) {
+      const { baseUrl } = await fakeProvider({
+        moments: [{ timestamp_ms: 1400, reason: "The speaker highlights this button." }],
+      });
+      const { plan } = await planMoments(
+        flareInput([move(0, 40), ctrl("key_down", 500), move(2990, lateX), ctrl("key_up", 3000)], transcript),
+        { provider: { baseUrl, model: "test/model" } },
+      );
+      const flare = v2(plan).find((m) => m.source === "flare");
+      expect(flare).toMatchObject({ timestamp_ms: 1400, frame_at_ms: 2880, x: 0.2, y: 0.2 });
+    }
+  });
+
+  it("does not place a flare using a move recorded after the screenshot frame", async () => {
+    const outBeforeMoveInAfter = await planMoments(
+      flareInput([move(0, 240), ctrl("key_down", 500), move(2990, 40), ctrl("key_up", 3000)]),
+    );
+    expect(v2(outBeforeMoveInAfter.plan).some((m) => m.source === "flare")).toBe(false);
+
+    const onlyLateMove = await planMoments(
+      flareInput([ctrl("key_down", 500), move(2990, 40), ctrl("key_up", 3000)]),
+    );
+    expect(v2(onlyLateMove.plan).some((m) => m.source === "flare")).toBe(false);
+  });
+
+  it("matches pointer lookup to the rounded screenshot frame on fractional releases", async () => {
+    const { plan } = await planMoments(
+      flareInput([
+        move(0, 40),
+        ctrl("key_down", 500),
+        move(2881, 120),
+        move(2882, 180),
+        ctrl("key_up", 3000.6),
+      ]),
+    );
+    const flare = v2(plan).find((m) => m.source === "flare");
+    expect(flare).toMatchObject({ timestamp_ms: 620, frame_at_ms: 2881, x: 0.6, y: 0.2 });
+  });
+});

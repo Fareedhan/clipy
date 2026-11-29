@@ -467,6 +467,55 @@ const cases = [];
   });
 }
 
+// 14. Flare coordinates with late post-frame moves (standalone and spoken-cue fused).
+{
+  const r = recorder().at(40, 40);
+  r.move(0, 40, 40);
+  r.hold(500, 3000);
+  r.move(2990, 180, 40); // closer to 2880 than t=0, and after the frame
+  r.move(4000, 40, 40);
+  r.hold(4500, 7000);
+  r.move(6990, 240, 40); // leaves the 200x200 capture right after the 6880 frame
+  r.move(8000, 40, 40);
+  r.hold(8500, 11000);
+  r.move(10990, 180, 40); // fused with a spoken cue
+  const transcript = utterance(9000, 1500, "look at this button");
+  cases.push({
+    name: "flare-late-moves",
+    description: "Flare coordinates match the pre-frame pointer position even when a closer move follows the screenshot frame.",
+    input: input({
+      durationMs: 12_000,
+      transcript,
+      ...r.done(),
+      capture: { x: 0, y: 0, width: 200, height: 200, output_width: 200, output_height: 200 },
+    }),
+    cues: [{ timestamp_ms: 9000, reason: "The speaker highlights this button." }],
+  });
+}
+
+// 15. Flare with fractional release time and window move exactly at the rounded frame.
+{
+  const r = recorder().at(150, 100);
+  r.move(0, 150, 100);
+  r.hold(500, 3000.6); // frame rounds to 2881 ms
+  r.move(2881, 320, 160);
+  r.move(2882, 480, 220);
+  const captureTimeline = [
+    { time_ms: 0, x: 0, y: 0, width: 400, height: 400 },
+    { time_ms: 2881, x: 200, y: 100, width: 400, height: 400 },
+  ];
+  cases.push({
+    name: "flare-rounded-frame",
+    description: "Fractional Control release rounds the frame to 2881 ms for both pointer lookup and capture timeline.",
+    input: input({
+      durationMs: 4000,
+      ...r.done(),
+      capture: { x: 0, y: 0, width: 400, height: 400, output_width: 800, output_height: 800 },
+    }),
+    captureTimeline,
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Running.
 
