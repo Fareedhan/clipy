@@ -114,6 +114,19 @@ async function unreadableInput(inputPath: string, stderr: string): Promise<strin
 const DURATION_RE = /(?:^|\n) {2}Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
 
 /**
+ * An audio stream line of ffmpeg's header dump, such as
+ * `  Stream #0:1(eng): Audio: aac`: indented, and the first thing on its line.
+ * Metadata is printed as `key : value`, even on a value's continuation lines,
+ * so a title or comment that quotes a stream line cannot match. No `m` flag,
+ * for the same reason as DURATION_RE.
+ */
+const AUDIO_STREAM_RE = /(?:^|\n) +Stream #\d+:\d+[^\n]*: Audio:/g;
+
+function countAudioStreamLines(header: string): number {
+  return header.match(AUDIO_STREAM_RE)?.length ?? 0;
+}
+
+/**
  * How long a media file is and whether it has audio, from ffmpeg's header
  * dump (the same ffmpeg as everything else here, so no ffprobe is needed).
  * A fragmented file with no header duration is decoded to its last
@@ -121,7 +134,7 @@ const DURATION_RE = /(?:^|\n) {2}Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
  */
 export async function probeMedia(inputPath: string, signal?: AbortSignal): Promise<{ durationSec: number | null; hasAudio: boolean }> {
   const header = await runFfmpeg(["-hide_banner", "-nostdin", "-i", ffmpegInput(inputPath)], signal, 64 * 1024);
-  const hasAudio = /Stream #\d+:\d+[^\n]*: Audio:/.test(header.stderr);
+  const hasAudio = countAudioStreamLines(header.stderr) > 0;
   const m = DURATION_RE.exec(header.stderr);
   if (m) return { durationSec: Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]), hasAudio };
   if (/No such file|Invalid data found|Permission denied|Is a directory|Error opening input/i.test(header.stderr)) {
@@ -139,11 +152,11 @@ export async function probeMedia(inputPath: string, signal?: AbortSignal): Promi
 /** How many audio streams the file has, from ffmpeg's header dump. */
 export async function countAudioTracks(inputPath: string, signal?: AbortSignal): Promise<number> {
   const header = await runFfmpeg(["-hide_banner", "-nostdin", "-i", ffmpegInput(inputPath)], signal, 64 * 1024);
-  const streams = header.stderr.match(/Stream #\d+:\d+[^\n]*: Audio:/g) ?? [];
-  if (streams.length === 0 && /No such file|Invalid data found|Permission denied|Error opening input/i.test(header.stderr)) {
+  const streams = countAudioStreamLines(header.stderr);
+  if (streams === 0 && /No such file|Invalid data found|Permission denied|Error opening input/i.test(header.stderr)) {
     throw new Error(`ffmpeg could not read ${inputPath}`);
   }
-  return streams.length;
+  return streams;
 }
 
 /**

@@ -78,6 +78,34 @@ describe.skipIf(!hasFfmpeg)("probeMedia", () => {
   });
 });
 
+describe.skipIf(!hasFfmpeg)("audio streams written in metadata", () => {
+  // A line that looks like ffmpeg's own stream line, in a title.
+  const fake = "Stream #0:1: Audio: aac (LC), 48000 Hz, stereo";
+  const titles = [
+    ["as the whole title", fake],
+    ["after other words", `Demo - ${fake}`],
+    ["on its own line", `Demo\n  ${fake}`],
+    ["after a Unicode line separator", `Demo\u2028  ${fake}`],
+  ];
+
+  it.each(titles)("does not count a stream line written in the title of a file with no audio, %s", async (_name, title) => {
+    const titled = join(dir, "titled-silent.mkv");
+    ff(["-f", "lavfi", "-i", "color=s=64x64:r=10:d=1", "-c:v", "mpeg4", "-metadata", `title=${title}`, titled]);
+    expect(await countAudioTracks(titled)).toBe(0);
+    expect((await probeMedia(titled)).hasAudio).toBe(false);
+  });
+
+  it.each(titles)("counts one track for a file with one audio stream and a stream line in its title, %s", async (_name, title) => {
+    const titled = join(dir, "titled-tone.mkv");
+    ff(["-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "aac", "-metadata", `title=${title}`, titled]);
+    expect(await countAudioTracks(titled)).toBe(1);
+    // "mix" asks for every track; counting the title as a second one used to fail with "no audio track".
+    const out = join(dir, "titled-tone.wav");
+    await extractAudio(titled, out, undefined, "mix");
+    expect((await readWavInfo(out)).durationSec).toBeGreaterThan(0.9);
+  });
+});
+
 describe.skipIf(!hasFfmpeg)("extractAudio with more than one audio track", () => {
   // A take that keeps two sounds apart: track 0 is stereo silence (the system
   // sound), track 1 a mono tone (the microphone). On its own ffmpeg picks the
