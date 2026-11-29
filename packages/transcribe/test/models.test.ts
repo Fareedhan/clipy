@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { audioInput, fakeServer, hasCommand, tempDir, type FakeServer } from "./helpers.js";
@@ -15,6 +15,7 @@ import {
   formatBytes,
   LOCAL_MODELS,
   modelStatus,
+  ModelWriteError,
   type LocalModel,
 } from "../src/models.js";
 import { ModelNotInstalledError, transcribeLocal } from "../src/local.js";
@@ -359,6 +360,54 @@ describe("downloadModel", () => {
     const root = tempDir();
     await expect(downloadModel("multilingual", { modelDir: root, signal: ac.signal })).rejects.toMatchObject({ name: "AbortError" });
     expect(readdirSync(root)).toEqual([]);
+  });
+});
+
+describe("downloadModel when the model folder cannot be used", () => {
+  // Windows answers ENOENT for a path under a file, and chmod does not deny writes there.
+  it.skipIf(process.platform === "win32")("reports a path that is not a folder as a write error", async () => {
+    const parent = tempDir();
+    const file = join(parent, "not-a-folder");
+    writeFileSync(file, "");
+    const modelDir = join(file, "models");
+    const attempt = downloadModel("multilingual", { modelDir });
+    const err = (await attempt.catch((e: unknown) => e)) as NodeJS.ErrnoException & { cause?: NodeJS.ErrnoException };
+    expect(err).toBeInstanceOf(ModelWriteError);
+    expect(err.code).toBe("ENOTDIR");
+    // The original syscall error is kept for anyone logging the cause.
+    expect(err.cause?.code).toBe("ENOTDIR");
+    expect(err.message).toBe(
+      `Could not save ${LOCAL_MODELS.multilingual.label} to ${modelDir}: the folder cannot be written to (ENOTDIR). Nothing was installed.`,
+    );
+    // Nothing was attempted over the network, and no half-made folder is left behind.
+    expect(server.requests).toEqual([]);
+    expect(existsSync(modelDir)).toBe(false);
+  });
+
+  it("reports a model folder path that is already a file as a write error", async () => {
+    const modelDir = join(tempDir(), "models");
+    writeFileSync(modelDir, "");
+    const attempt = downloadModel("multilingual", { modelDir });
+    await expect(attempt).rejects.toBeInstanceOf(ModelWriteError);
+    await expect(attempt).rejects.toThrow(
+      `Could not save ${LOCAL_MODELS.multilingual.label} to ${modelDir}: the folder cannot be written to (EEXIST). Nothing was installed.`,
+    );
+    expect(server.requests).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("reports a folder it cannot create inside as a write error", async () => {
+    const modelDir = tempDir();
+    chmodSync(modelDir, 0o500);
+    try {
+      const attempt = downloadModel("multilingual", { modelDir });
+      await expect(attempt).rejects.toBeInstanceOf(ModelWriteError);
+      await expect(attempt).rejects.toThrow(
+        `Could not save ${LOCAL_MODELS.multilingual.label} to ${modelDir}: the folder cannot be written to (EACCES). Nothing was installed.`,
+      );
+      expect(server.requests).toEqual([]);
+    } finally {
+      chmodSync(modelDir, 0o700);
+    }
   });
 });
 
