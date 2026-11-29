@@ -144,7 +144,8 @@
     "tabs": {
       "enhance": "增强",
       "video": "视频和音频",
-      "preferences": "偏好设置"
+      "preferences": "偏好设置",
+      "shortcuts": "快捷键"
     },
     "clipboardSubtitle": {
       "off": "粘贴你之前复制过的任何内容。只保存在这台 {device} 上。",

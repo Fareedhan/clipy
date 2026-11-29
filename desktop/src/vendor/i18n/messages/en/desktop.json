@@ -46,7 +46,9 @@
       "talkStartFailed": "Clipy could not start recording: {reason}",
       "talkStopFailed": "Clipy could not finish this recording. It is kept in Local recordings.",
       "talkNoWords": "No speech was heard, so nothing was pasted. The recording is kept in Local recordings.",
-      "talkCopiedOnly": "Copied. Press ⌘V to paste. Turn on Clipy in System Settings, Privacy & Security, Accessibility to paste automatically."
+      "talkCopiedOnly": "Copied. Press ⌘V to paste. Turn on Clipy in System Settings, Privacy & Security, Accessibility to paste automatically.",
+      "dictateNoWords": "No speech was heard, so nothing was pasted.",
+      "dictateNotReady": "The transcript was not ready in time, so nothing was pasted. The recording is kept in Local recordings."
     },
     "windowTitles": {
       "whatsNew": "What's new in Clipy",
@@ -87,7 +89,8 @@
       "micStartFailedWindows": "Clipy could not start your microphone, so this recording has no mic audio. Open Settings > Privacy & security > Microphone and allow desktop apps to use it, or choose another microphone.",
       "micSilentWindows": "No microphone input detected. Check that your mic is not muted and is allowed in Settings > Privacy & security > Microphone, or choose another input.",
       "micStoppedWindows": "No microphone input detected. Your mic stopped sending audio. Check that it is connected, or choose another input.",
-      "talkKeyUnsupported": "Use one key on its own: Option, Right Option, Control, Fn, Right Shift or F1 to F20. Letter keys would type while held, and Command would stop Control from highlighting."
+      "talkKeyUnsupported": "Use one key on its own: Option, Right Option, Control, Fn, Right Shift or F1 to F20. Letter keys would type while held, and Command would stop Control from highlighting.",
+      "talkKeyInUse": "That key is already used by the other kind of take (Option covers Right Option too). Pick another key, or clear it there first."
     }
   },
   "app": {
@@ -212,7 +215,8 @@
     "tabs": {
       "enhance": "Enhance",
       "video": "Video & audio",
-      "preferences": "Preferences"
+      "preferences": "Preferences",
+      "shortcuts": "Shortcuts"
     },
     "clipboardSubtitle": {
       "off": "Paste anything you copied before. Stays on this {device}.",
@@ -335,23 +339,8 @@
       "label": "Language"
     },
     "talk": {
-      "title": "Talk to your agent",
-      "intro": "Hold the talk key, talk and point (hold Control to highlight), then let go. Clipy pastes what you said and the recording's AREC path where you were typing, ready for any AI agent that can read files on this Mac, like Claude, Codex or Cursor. Press the key twice to talk hands-free and tap it once more to finish. Esc throws the take away. Set the key under Shortcuts.",
-      "controlHint": "Control is also how you highlight while recording, so the whole hold is highlighted. Control with Shift, Option or Command stays a shortcut. If macOS dictation is set to \"Press Control Key Twice\", change that in System Settings, Keyboard, Dictation, or both will start.",
-      "fnClash": "macOS also uses the Fn key, so its emoji picker or dictation would open on top. Open System Settings, Keyboard, and set \"Press 🌐 key to\" to Do Nothing, or pick another talk key under Shortcuts.",
-      "paste": {
-        "title": "Paste",
-        "options": {
-          "words_and_path": "Words and recording",
-          "path": "Recording only",
-          "words": "Words only"
-        },
-        "hints": {
-          "words_and_path": "What you said, then the AREC path. Your agent reads the screen, what you pointed at and the transcript from it.",
-          "path": "Only the AREC path.",
-          "words": "Only what you said, like dictation. The recording is still kept in Local recordings."
-        }
-      }
+      "controlHint": "If macOS dictation is set to \"Press Control Key Twice\", turn that off in System Settings, Keyboard, Dictation.",
+      "fnClash": "macOS also uses the Fn key, so its emoji picker or dictation would open on top. Open System Settings, Keyboard, and set \"Press 🌐 key to\" to Do Nothing, or pick another talk key under Shortcuts."
     },
     "transcription": {
       "title": "Transcription",
@@ -487,8 +476,11 @@
     "startStop": "Start / stop",
     "worksAnywhere": "Works anywhere",
     "talk": {
-      "label": "Talk",
-      "hint": "Hold, or press twice",
+      "label": "Show",
+      "hint": "Words and recording",
+      "dictateLabel": "Dictate",
+      "dictateHint": "Words only",
+      "howTo": "Hold to talk, or press twice for hands-free. Esc cancels.",
       "press": "Press one key… (Esc to cancel)",
       "keys": {
         "option": "⌥",

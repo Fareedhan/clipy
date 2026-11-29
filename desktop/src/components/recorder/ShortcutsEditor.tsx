@@ -7,10 +7,10 @@ import {
   getTalkSettings,
   setRecorderShortcut,
   setTalkSettings,
-  TALK_KEY_CHANGED,
   type RecorderShortcutAction,
   type RecorderShortcutDto,
   type TalkKey,
+  type TalkKind,
   type TalkSettingsDto,
 } from "../../lib/bridge";
 import { formatHotkey, hotkeyKeycaps as keycaps } from "../../lib/hotkey";
@@ -65,8 +65,10 @@ export function ShortcutsEditor({
   onChange?: (rows: RecorderShortcutDto[]) => void;
 }) {
   const t = useTranslations("desktop.shortcuts");
+  const tTalk = useTranslations("desktop.settings.talk");
   const [rows, setRows] = useState<RecorderShortcutDto[]>([]);
-  const [listening, setListening] = useState<RecorderShortcutAction | "stop" | "talk" | null>(null);
+  const [listening, setListening] = useState<RecorderShortcutAction | "stop" | TalkKind | null>(null);
+  const listeningTalk = listening === "show" || listening === "dictate";
   const [talk, setTalk] = useState<TalkSettingsDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,47 +89,55 @@ export function ShortcutsEditor({
       .catch(() => setTalk(null));
   }, []);
   useEffect(refreshTalk, [refreshTalk]);
-
-  const talkChanged = useCallback(() => {
-    refreshTalk();
-    window.dispatchEvent(new Event(TALK_KEY_CHANGED));
+  // The Fn setting can change in System Settings while this is open.
+  useEffect(() => {
+    window.addEventListener("focus", refreshTalk);
+    return () => window.removeEventListener("focus", refreshTalk);
   }, [refreshTalk]);
 
-  // The talk key is read by the app itself, so Fn and left or right
-  // modifiers can be told apart; the page only shows that it is listening.
-  const recordTalkKey = useCallback(async () => {
-    setError(null);
-    setListening("talk");
-    try {
-      await captureTalkKey();
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      // A newer field may have taken over; leave it listening.
-      setListening((current) => (current === "talk" ? null : current));
-      talkChanged();
-    }
-  }, [talkChanged]);
+  const talkChanged = refreshTalk;
 
-  // Leaving the Talk field (another field, another tab, closing Settings)
+  // The talk keys are read by the app itself, so Fn and left or right
+  // modifiers can be told apart; the page only shows that it is listening.
+  const recordTalkKey = useCallback(
+    async (kind: TalkKind) => {
+      setError(null);
+      setListening(kind);
+      try {
+        await captureTalkKey(kind);
+      } catch (err) {
+        setError(String(err));
+      } finally {
+        // A newer field may have taken over; leave it listening.
+        setListening((current) => (current === kind ? null : current));
+        talkChanged();
+      }
+    },
+    [talkChanged],
+  );
+
+  // Leaving a talk field (another field, another tab, closing Settings)
   // stops the native capture, so a later key press elsewhere is not saved.
   useEffect(() => {
-    if (listening !== "talk") return;
+    if (!listeningTalk) return;
     return () => {
       void cancelTalkKeyCapture();
     };
-  }, [listening]);
+  }, [listeningTalk]);
 
-  const clearTalkKey = useCallback(async () => {
-    setError(null);
-    try {
-      await setTalkSettings({ key: "off" });
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      talkChanged();
-    }
-  }, [talkChanged]);
+  const clearTalkKey = useCallback(
+    async (kind: TalkKind) => {
+      setError(null);
+      try {
+        await setTalkSettings(kind === "show" ? { key: "off" } : { dictateKey: "off" });
+      } catch (err) {
+        setError(String(err));
+      } finally {
+        talkChanged();
+      }
+    },
+    [talkChanged],
+  );
 
   const commit = useCallback(
     async (target: RecorderShortcutAction | "stop", hotkey: string) => {
@@ -152,7 +162,7 @@ export function ShortcutsEditor({
   );
 
   useEffect(() => {
-    if (!listening || listening === "talk") return;
+    if (!listening || listening === "show" || listening === "dictate") return;
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -287,23 +297,38 @@ export function ShortcutsEditor({
       <Row label={t("startStop")} hint={t("worksAnywhere")}>
         {field("stop", stopHotkey, false)}
       </Row>
+      {talk?.supported &&
+        (["show", "dictate"] as const).map((kind) => {
+          const key = kind === "show" ? talk.key : talk.dictateKey;
+          const name = kind === "show" ? t("talk.label") : t("talk.dictateLabel");
+          const caps = talkKeycaps(key, (k) => t(`talk.keys.${k}`));
+          return (
+            <Row key={kind} label={name} hint={kind === "show" ? t("talk.hint") : t("talk.dictateHint")}>
+              {keyField({
+                active: listening === kind,
+                caps,
+                label: key === "off" ? t("fieldLabel", { name }) : t("fieldLabelSet", { name, hotkey: caps.join(" ") }),
+                // Only one native capture runs at a time: a click while the
+                // other talk field listens just stops that one.
+                onClick: () => (listeningTalk ? void cancelTalkKeyCapture() : void recordTalkKey(kind)),
+                onClear: () => void clearTalkKey(kind),
+                pressText: t("talk.press"),
+              })}
+            </Row>
+          );
+        })}
       {talk?.supported && (
-        <Row label={t("talk.label")} hint={t("talk.hint")}>
-          {keyField({
-            active: listening === "talk",
-            caps: talkKeycaps(talk.key, (key) => t(`talk.keys.${key}`)),
-            label:
-              talk.key === "off"
-                ? t("fieldLabel", { name: t("talk.label") })
-                : t("fieldLabelSet", {
-                    name: t("talk.label"),
-                    hotkey: talkKeycaps(talk.key, (key) => t(`talk.keys.${key}`)).join(" "),
-                  }),
-            onClick: () => (listening === "talk" ? void cancelTalkKeyCapture() : void recordTalkKey()),
-            onClear: () => void clearTalkKey(),
-            pressText: t("talk.press"),
-          })}
-        </Row>
+        <p className="px-5 pb-2 text-[12px] leading-snug text-ink-secondary">{t("talk.howTo")}</p>
+      )}
+      {/* Only when they apply: macOS's own use of Fn, and its dictation
+          shortcut on a double Control press. */}
+      {talk?.supported &&
+        [talk.key, talk.dictateKey].includes("fn") &&
+        talk.fnUsage !== "nothing" && (
+          <p className="px-5 pb-2 text-[12px] leading-snug text-flash-600">{tTalk("fnClash")}</p>
+        )}
+      {talk?.supported && [talk.key, talk.dictateKey].includes("control") && (
+        <p className="px-5 pb-2 text-[12px] leading-snug text-ink-secondary">{tTalk("controlHint")}</p>
       )}
       {ROWS.map((action) => {
         const current = rows.find((r) => r.action === action);

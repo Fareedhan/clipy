@@ -1437,15 +1437,18 @@ export type TalkKey =
   | "fn"
   | "right_shift"
   | `f${number}`;
-export type TalkPaste = "words_and_path" | "path" | "words";
+/** Show pastes words and the recording; dictate pastes words only. */
+export type TalkKind = "show" | "dictate";
 /** What macOS does on a Fn press; anything but "nothing" opens over a Fn take. */
 export type FnUsage = "nothing" | "input_source" | "emoji" | "dictation";
 
 export interface TalkSettingsDto {
   /** False where talk is not built yet (everything but macOS). */
   supported: boolean;
+  /** The show key: words and recording. */
   key: TalkKey;
-  paste: TalkPaste;
+  /** The dictate key: words only. */
+  dictateKey: TalkKey;
   fnUsage: FnUsage | null;
 }
 
@@ -1453,21 +1456,19 @@ export function getTalkSettings(): Promise<TalkSettingsDto> {
   return invoke<TalkSettingsDto>("get_talk_settings");
 }
 
-export function setTalkSettings(change: { key?: TalkKey; paste?: TalkPaste }): Promise<void> {
-  return invoke<void>("set_talk_settings", { key: change.key ?? null, paste: change.paste ?? null });
+export function setTalkSettings(change: { key?: TalkKey; dictateKey?: TalkKey }): Promise<void> {
+  return invoke<void>("set_talk_settings", { key: change.key ?? null, dictateKey: change.dictateKey ?? null });
 }
 
-/** Waits for one key pressed on its own and saves it as the talk key. `null`: cancelled. */
-export function captureTalkKey(): Promise<TalkKey | null> {
-  return invoke<TalkKey | null>("capture_talk_key");
+/** Waits for one key pressed on its own and saves it for that kind of take. `null`: cancelled. */
+export function captureTalkKey(kind: TalkKind): Promise<TalkKey | null> {
+  return invoke<TalkKey | null>("capture_talk_key", { kind });
 }
 
 export function cancelTalkKeyCapture(): Promise<void> {
   return invoke<void>("cancel_talk_key_capture");
 }
 
-/** Sent on `window` after the talk key changes, so other panels refresh. */
-export const TALK_KEY_CHANGED = "clipy:talk-key-changed";
 
 // ─── Transcription engine (Mac) ─────────────────────────────────────────────
 
