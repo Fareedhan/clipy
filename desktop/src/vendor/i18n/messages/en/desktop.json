@@ -133,6 +133,19 @@
     "windowsAudio": "Audio is transcribed on Clipy's server and deleted there afterwards. Video stays on this PC.",
     "hidePrevious": "Hide previous recordings",
     "previous": "Previous recordings ({count})",
+    "filter": {
+      "label": "Show",
+      "all": "All",
+      "kept": "Kept",
+      "attention": "Needs attention",
+      "empty": "No recordings match this filter"
+    },
+    "sort": {
+      "label": "Sort by",
+      "newest": "Newest",
+      "oldest": "Oldest",
+      "largest": "Largest"
+    },
     "fullApp": {
       "pitch": "Want share links anyone can watch, AI with no keys to manage and team workspaces? That is the full {fullApp} app, a separate download.",
       "button": "Get {fullApp}"
