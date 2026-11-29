@@ -1,9 +1,13 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { ClipyWordmark } from "../components/ClipyWordmark";
-import { groupTranscriptLines } from "../lib/transcriptLines";
+import {
+  findTranscriptMatches,
+  groupTranscriptLines,
+  type TranscriptSearchMatch,
+} from "../lib/transcriptLines";
 import {
   readLocalRecording,
   revealLocalRecordingFile,
@@ -24,6 +28,47 @@ function recordedOn(ms: number, locale: string): string {
   return new Date(ms).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
 }
 
+interface IndexedMatch {
+  matchIndex: number;
+  start: number;
+  end: number;
+}
+
+function renderHighlightedText(
+  text: string,
+  lineMatches: readonly IndexedMatch[] | undefined,
+  activeMatchIndex: number
+): ReactNode {
+  if (!lineMatches || lineMatches.length === 0) return text;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+
+  for (const match of lineMatches) {
+    if (match.start > cursor) {
+      parts.push(text.slice(cursor, match.start));
+    }
+    const isCurrent = match.matchIndex === activeMatchIndex;
+    parts.push(
+      <mark
+        key={`${match.matchIndex}-${match.start}`}
+        className={
+          isCurrent
+            ? "rounded bg-[#f59e0b] px-0.5 text-[#111827]"
+            : "rounded bg-[#fde68a] px-0.5 text-inherit"
+        }
+      >
+        {text.slice(match.start, match.end)}
+      </mark>
+    );
+    cursor = match.end;
+  }
+
+  if (cursor < text.length) {
+    parts.push(text.slice(cursor));
+  }
+  return parts;
+}
+
 /**
  * The AREC viewer: a local recording read straight from its folder. Video
  * on top, the moments and transcript beside it, every timestamp seeks.
@@ -42,10 +87,12 @@ export default function Viewer() {
   const [position, setPosition] = useState(0);
   const [copied, setCopied] = useState(false);
   const [transcriptCopied, setTranscriptCopied] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [autoOpen, setAutoOpen] = useState<"on" | "turningOff" | "off" | "dismissed">("on");
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const transcriptContainerRef = useRef<HTMLDivElement | null>(null);
-  const activeLineRef = useRef<HTMLButtonElement | null>(null);
+  const lineButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const pauseAutoScrollUntilRef = useRef<number>(0);
 
   const PAUSE_DURATION_MS = 3500;
@@ -59,6 +106,24 @@ export default function Viewer() {
   // the AREC on disk keeps every word.
   const lines = useMemo(() => groupTranscriptLines(recording?.segments ?? []), [recording?.segments]);
   const activeLine = useMemo(() => lines.findIndex((line) => position >= line.startMs && position < line.endMs), [lines, position]);
+  const hasSearch = searchQuery.trim().length > 0;
+  const searchMatches = useMemo<TranscriptSearchMatch[]>(
+    () => findTranscriptMatches(lines, searchQuery),
+    [lines, searchQuery]
+  );
+  const matchesByLine = useMemo(() => {
+    const grouped = new Map<number, IndexedMatch[]>();
+    for (let i = 0; i < searchMatches.length; i++) {
+      const m = searchMatches[i];
+      const bucket = grouped.get(m.lineIndex);
+      const entry: IndexedMatch = { matchIndex: i, start: m.start, end: m.end };
+      if (bucket) bucket.push(entry);
+      else grouped.set(m.lineIndex, [entry]);
+    }
+    return grouped;
+  }, [searchMatches]);
+  const currentMatchIndex =
+    searchMatches.length === 0 ? -1 : Math.min(activeMatchIndex, searchMatches.length - 1);
 
   useEffect(() => {
     let disposed = false;
@@ -80,22 +145,25 @@ export default function Viewer() {
     };
   }, [id]);
 
-  // Reset auto-scroll cooldown when switching recordings.
+  // Reset auto-scroll cooldown and search when switching recordings.
   useEffect(() => {
     pauseAutoScrollUntilRef.current = 0;
+    setSearchQuery("");
+    setActiveMatchIndex(0);
   }, [id]);
 
-  // Auto-scroll the active transcript line into view during playback.
+  // Reset to the first match whenever the search query changes.
   useEffect(() => {
-    if (activeLine < 0) return;
-    if (Date.now() < pauseAutoScrollUntilRef.current) return;
+    setActiveMatchIndex(0);
+  }, [searchQuery]);
 
+  const scrollLineIntoView = useCallback((lineIndex: number) => {
     const container = transcriptContainerRef.current;
-    const activeEl = activeLineRef.current;
-    if (!container || !activeEl) return;
+    const lineEl = lineButtonRefs.current.get(lineIndex);
+    if (!container || !lineEl) return;
 
     const containerRect = container.getBoundingClientRect();
-    const lineRect = activeEl.getBoundingClientRect();
+    const lineRect = lineEl.getBoundingClientRect();
     const isOutOfView =
       lineRect.top < containerRect.top || lineRect.bottom > containerRect.bottom;
 
@@ -105,17 +173,41 @@ export default function Viewer() {
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    activeEl.scrollIntoView({
+    lineEl.scrollIntoView({
       behavior: prefersReducedMotion ? "auto" : "smooth",
       block: "nearest",
     });
-  }, [activeLine]);
+  }, []);
+
+  // Auto-scroll the active transcript line into view during playback.
+  useEffect(() => {
+    if (activeLine < 0) return;
+    if (Date.now() < pauseAutoScrollUntilRef.current) return;
+    scrollLineIntoView(activeLine);
+  }, [activeLine, scrollLineIntoView]);
+
+  // Scroll the highlighted match into view as the user searches or steps through matches.
+  useEffect(() => {
+    if (currentMatchIndex < 0) return;
+    const target = searchMatches[currentMatchIndex];
+    if (!target) return;
+    handleUserScrollIntent();
+    scrollLineIntoView(target.lineIndex);
+  }, [currentMatchIndex, searchMatches, handleUserScrollIntent, scrollLineIntoView]);
 
   const seek = (ms: number) => {
     const video = videoRef.current;
     if (!video) return;
     video.currentTime = ms / 1000;
     void video.play().catch(() => {});
+  };
+
+  const stepMatch = (delta: 1 | -1) => {
+    if (searchMatches.length === 0) return;
+    const base = currentMatchIndex < 0 ? 0 : currentMatchIndex;
+    const nextIndex = (base + delta + searchMatches.length) % searchMatches.length;
+    setActiveMatchIndex(nextIndex);
+    seek(searchMatches[nextIndex].startMs);
   };
 
   const copyPath = async () => {
@@ -277,22 +369,94 @@ export default function Viewer() {
             {lines.length === 0 ? (
               <p className="text-[13px] text-ink-secondary">{recording.stage === "ready" ? t("noSpeech") : t("transcribing")}</p>
             ) : (
-              <div className="space-y-1">
-                {lines.map((line, index) => (
-                  <button
-                    key={`${line.startMs}-${index}`}
-                    ref={index === activeLine ? activeLineRef : undefined}
-                    type="button"
-                    onClick={() => seek(line.startMs)}
-                    className={`flex w-full gap-3 rounded-lg px-2 py-1.5 text-left transition-colors ${
-                      index === activeLine ? "bg-[#e9effc]" : "hover:bg-row"
-                    }`}
-                  >
-                    <span className="w-11 shrink-0 pt-px text-[12px] font-semibold tabular-nums text-[#2f5fd0]">{clock(line.startMs)}</span>
-                    <span className="text-[13px] leading-snug text-ink-text">{line.text}</span>
-                  </button>
-                ))}
-              </div>
+              <>
+                <div className="mb-3 flex items-center gap-1.5 rounded-lg border border-subtle bg-row/60 px-2.5 py-1.5 focus-within:border-[#2f5fd0]">
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        stepMatch(e.shiftKey ? -1 : 1);
+                      } else if (e.key === "Escape" && searchQuery) {
+                        e.preventDefault();
+                        setSearchQuery("");
+                      }
+                    }}
+                    placeholder={t("searchPlaceholder")}
+                    aria-label={t("searchLabel")}
+                    className="min-w-0 flex-1 bg-transparent text-[13px] text-ink-text placeholder:text-ink-secondary focus:outline-none"
+                  />
+                  {hasSearch && (
+                    <span
+                      aria-live="polite"
+                      className="shrink-0 text-[12px] tabular-nums text-ink-secondary"
+                    >
+                      {searchMatches.length > 0
+                        ? t("searchCount", {
+                            current: currentMatchIndex + 1,
+                            total: searchMatches.length,
+                          })
+                        : t("searchNoMatches")}
+                    </span>
+                  )}
+                  {hasSearch && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => stepMatch(-1)}
+                        disabled={searchMatches.length === 0}
+                        aria-label={t("previousMatch")}
+                        title={t("previousMatch")}
+                        className="rounded px-1.5 py-0.5 text-[12px] text-ink-secondary hover:bg-row-hover disabled:opacity-40"
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepMatch(1)}
+                        disabled={searchMatches.length === 0}
+                        aria-label={t("nextMatch")}
+                        title={t("nextMatch")}
+                        className="rounded px-1.5 py-0.5 text-[12px] text-ink-secondary hover:bg-row-hover disabled:opacity-40"
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        aria-label={t("clearSearch")}
+                        title={t("clearSearch")}
+                        className="rounded px-1.5 py-0.5 text-[12px] text-ink-secondary hover:bg-row-hover"
+                      >
+                        ×
+                      </button>
+                    </>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  {lines.map((line, index) => (
+                    <button
+                      key={`${line.startMs}-${index}`}
+                      ref={(el) => {
+                        if (el) lineButtonRefs.current.set(index, el);
+                        else lineButtonRefs.current.delete(index);
+                      }}
+                      type="button"
+                      onClick={() => seek(line.startMs)}
+                      className={`flex w-full gap-3 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                        index === activeLine ? "bg-[#e9effc]" : "hover:bg-row"
+                      }`}
+                    >
+                      <span className="w-11 shrink-0 pt-px text-[12px] font-semibold tabular-nums text-[#2f5fd0]">{clock(line.startMs)}</span>
+                      <span className="text-[13px] leading-snug text-ink-text">
+                        {renderHighlightedText(line.text, matchesByLine.get(index), currentMatchIndex)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
           </div>
         </aside>

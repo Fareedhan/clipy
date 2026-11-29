@@ -894,6 +894,13 @@
     "keyMoments": "Key moments",
     "transcript": "Transcript",
     "copyTranscript": "Copy transcript",
+    "searchPlaceholder": "Search transcript…",
+    "searchLabel": "Search transcript",
+    "searchCount": "{current} of {total}",
+    "searchNoMatches": "No matches",
+    "previousMatch": "Previous match",
+    "nextMatch": "Next match",
+    "clearSearch": "Clear search",
     "noSpeech": "No speech recognized.",
     "transcribing": "Transcribing…"
   },
