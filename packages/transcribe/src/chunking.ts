@@ -105,11 +105,27 @@ export function planChunks(silences: SilenceSpan[], totalSec: number, opts: Chun
     const lo = pos + minSec;
     const hi = pos + coreLimit;
     const target = pos + Math.min(targetSec, coreLimit);
-    let best: number | null = null;
-    for (const m of mids) {
-      if (m < lo || m > hi) continue;
-      if (best === null || Math.abs(m - target) < Math.abs(best - target)) best = m;
+    // Silences are sorted: only the neighbours of the target can be closest.
+    // Clamp the search to the reachable window so a target before `lo` still
+    // finds the first silence in that window.
+    const wanted = Math.max(lo, Math.min(target, hi));
+    let left = 0;
+    let right = mids.length;
+    while (left < right) {
+      const middle = Math.floor((left + right) / 2);
+      if (mids[middle] < wanted) left = middle + 1;
+      else right = middle;
     }
+    let best: number | null = null;
+    const before = mids[left - 1];
+    if (before !== undefined && before >= lo && before <= hi) best = before;
+    const after = mids[left];
+    if (
+      after !== undefined &&
+      after >= lo &&
+      after <= hi &&
+      (best === null || Math.abs(after - target) < Math.abs(best - target))
+    ) best = after;
     const at = best ?? target;
     cuts.push({ at, hard: best === null });
     pos = at;
