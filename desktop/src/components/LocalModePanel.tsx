@@ -52,6 +52,12 @@ export default function LocalModePanel({ signedIn, listAll = false }: { signedIn
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const refreshSeq = useRef(0);
+  // "Path copied" is only true for a moment: the clipboard moves on.
+  useEffect(() => {
+    if (!copiedPath) return;
+    const timer = window.setTimeout(() => setCopiedPath(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copiedPath]);
   const refresh = useCallback(() => {
     const seq = ++refreshSeq.current;
     return invoke<LocalRecording[]>("list_local_recordings")
