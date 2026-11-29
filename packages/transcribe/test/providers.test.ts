@@ -10,7 +10,7 @@ import { transcribeElevenLabs } from "../src/providers/elevenlabs.js";
 import { GeminiTranscript, transcribeGemini } from "../src/providers/gemini.js";
 import { ProviderError, request, requestJson } from "../src/providers/http.js";
 import { transcribeOpenAICompatible } from "../src/providers/openai.js";
-import { runInPieces } from "../src/providers/common.js";
+import { languageCode, runInPieces } from "../src/providers/common.js";
 import { ffmpeg, hasFfmpeg, audioInput, fakeServer, formData, json, tempDir, wavSeconds, type FakeServer, type Handler } from "./helpers.js";
 import { transcribeRevAI } from "../src/providers/revai.js";
 
@@ -56,7 +56,7 @@ describe("openai-compatible", () => {
       { startMs: 500, endMs: 1250, text: "hello world." },
       { startMs: 1500, endMs: 2000, text: "second" },
     ]);
-    expect(r.language).toBe("english");
+    expect(r.language).toBe("en");
     expect(r.engine).toBe("openai-compatible:whisper-1");
     expect(input.progress.at(-1)).toBe(1);
 
@@ -104,6 +104,31 @@ describe("openai-compatible", () => {
     expect(server.requests[0].headers.authorization).toBeUndefined();
     // No segments: one segment over the piece.
     expect(r.segments).toEqual([{ startMs: 0, endMs: 2000, text: "just text" }]);
+  });
+
+  it.each([
+    ["english", "en"],
+    ["chinese", "zh"],
+    ["Cantonese", "yue"],
+    ["en", "en"],
+  ])("reports the verbose_json language %j as %j", async (reported, code) => {
+    server = await fakeServer((_req, res) => json(res, { language: reported, segments: [{ start: 0, end: 1, text: "ok" }] }));
+    const r = await transcribeOpenAICompatible(await audioInput(2), { baseUrl: server.url, apiKey: KEY, model: "whisper-1" });
+    expect(r.language).toBe(code);
+  });
+
+  it("has no language when the name is unknown", async () => {
+    server = await fakeServer((_req, res) => json(res, { language: "klingon", segments: [{ start: 0, end: 1, text: "ok" }] }));
+    const r = await transcribeOpenAICompatible(await audioInput(2), { baseUrl: server.url, apiKey: KEY, model: "whisper-1" });
+    expect(r.language).toBeUndefined();
+  });
+
+  it.runIf(hasFfmpeg)("leaves language out of the transcribe() result when the name is unknown", async () => {
+    server = await fakeServer((_req, res) => json(res, { language: "klingon", segments: [{ start: 0, end: 1, text: "ok" }] }));
+    const media = join(tempDir(), "tone.wav");
+    execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=2", media]);
+    const r = await transcribe(media, { kind: "openai-compatible", baseUrl: server.url, apiKey: KEY, model: "whisper-1" });
+    expect(r).not.toHaveProperty("language");
   });
 
   it("reports HTTP errors without the key or the body", async () => {
@@ -354,7 +379,7 @@ describe("assemblyai", () => {
       { startMs: 100, endMs: 3500, text: "One two." },
       { startMs: 5000, endMs: 5400, text: "Three" },
     ]);
-    expect(r.language).toBe("en_us");
+    expect(r.language).toBe("en");
     expect(r.engine).toBe("assemblyai");
     const [upload, create] = server.requests;
     expect(upload.headers.authorization).toBe(KEY);
@@ -472,7 +497,7 @@ describe("elevenlabs", () => {
       { startMs: 100, endMs: 3200, text: "Good morning." },
       { startMs: 5000, endMs: 5500, text: "Again" },
     ]);
-    expect(r.language).toBe("eng");
+    expect(r.language).toBe("en");
     expect(r.engine).toBe("elevenlabs:scribe_v2");
     const [req] = server.requests;
     expect(req.url).toBe("/v1/speech-to-text");
@@ -481,6 +506,17 @@ describe("elevenlabs", () => {
     const form = await formData(req);
     expect(form.get("model_id")).toBe("scribe_v2");
     expect((form.get("file") as File).size).toBe(44 + 6 * 32000);
+  });
+
+  it.each([
+    ["en", "en"],
+    ["spa", "es"],
+    ["yue", "yue"],
+    [null, undefined],
+  ])("reports language_code %j as %j", async (reported, code) => {
+    server = await fakeServer((_req, res) => json(res, { language_code: reported, words: [{ text: "Hola", start: 0, end: 0.5, type: "word" }] }));
+    const r = await transcribeElevenLabs(await audioInput(1), { apiKey: KEY, baseUrl: server.url });
+    expect(r.language).toBe(code);
   });
 
   it("reports HTTP errors safely", async () => {
@@ -1130,5 +1166,81 @@ describe("revai", () => {
     expect((err as Error).message).toMatch(/revai.*timed out/);
     expect(Date.now() - t0).toBeLessThan(1000);
     expect(server.requests).toHaveLength(1);
+  });
+});
+
+describe("languageCode", () => {
+  it.each([
+    // OpenAI and Groq verbose_json: Whisper's English names, with its aliases.
+    ["english", "en"],
+    ["Chinese", "zh"],
+    ["haitian creole", "ht"],
+    ["castilian", "es"],
+    ["hawaiian", "haw"],
+    // ElevenLabs (ISO 639-3) and Rev.ai (cmn for Mandarin).
+    ["eng", "en"],
+    ["deu", "de"],
+    ["ger", "de"],
+    ["cmn", "zh"],
+    ["fil", "fil"],
+    // AssemblyAI: regional variants, and jw for Javanese.
+    ["en_us", "en"],
+    ["en_au", "en"],
+    ["jw", "jv"],
+    ["yue", "yue"],
+    // Deepgram, Gemini and local engines: already ISO 639-1, in any case or with a region.
+    ["en", "en"],
+    [" ES ", "es"],
+    ["pt-BR", "pt"],
+    ["zh-Hant-TW", "zh"],
+    ["iw", "he"],
+  ])("reads %j as %j", (raw, code) => {
+    expect(languageCode(raw)).toBe(code);
+  });
+
+  it.each([undefined, null, "", "   ", "und", "mul", "zz", "klingon", "english language", "e"])("has no code for %j", (raw) => {
+    expect(languageCode(raw)).toBeUndefined();
+  });
+});
+
+describe("one language form across engines", () => {
+  it("normalises Gemini's language when the model answers with a name", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, { candidates: [{ content: { parts: [{ text: JSON.stringify({ language: "German", segments: [{ start: 0, end: 1, text: "Hallo" }] }) }] } }] }),
+    );
+    const r = await transcribeGemini(await audioInput(2), { apiKey: KEY, baseUrl: server.url });
+    expect(r.language).toBe("de");
+  });
+
+  it("normalises Deepgram's detected_language", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, { results: { channels: [{ detected_language: "en-US", alternatives: [{ transcript: "x", words: [{ word: "x", start: 0, end: 0.5 }] }] }] } }),
+    );
+    const r = await transcribeDeepgram(await audioInput(1), { apiKey: KEY, baseUrl: server.url });
+    expect(r.language).toBe("en");
+  });
+
+  it("normalises Rev.ai's job language", async () => {
+    server = await fakeServer((req, res) => {
+      if (req.method === "POST") return json(res, { id: "j", status: "in_progress", language: "cmn" });
+      if (req.url.endsWith("/transcript")) return json(res, { monologues: [{ speaker: 0, elements: [{ type: "text", value: "你好", ts: 0, end_ts: 0.5 }] }] });
+      return json(res, { id: "j", status: "transcribed", language: "cmn" });
+    });
+    const r = await transcribeRevAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 });
+    expect(r.language).toBe("zh");
+  });
+
+  it("normalises AssemblyAI's language_code and leaves out an unknown one", async () => {
+    for (const [reported, code] of [["en_uk", "en"], ["xx_yy", undefined]] as const) {
+      server = await fakeServer((req, res) => {
+        if (req.url === "/v2/upload") return json(res, { upload_url: "u" });
+        if (req.method === "POST") return json(res, { id: "t", status: "queued" });
+        return json(res, { id: "t", status: "completed", language_code: reported, words: [{ text: "Hi", start: 0, end: 500 }] });
+      });
+      const r = await transcribeAssemblyAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 });
+      expect(r.language).toBe(code);
+      await server.close();
+      server = null;
+    }
   });
 });
