@@ -3,6 +3,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { ClipyWordmark } from "../components/ClipyWordmark";
+import { isWindows } from "../lib/platform";
 import { groupTranscriptLines } from "../lib/transcriptLines";
 import {
   readLocalRecording,
@@ -97,14 +98,19 @@ export default function Viewer() {
     return (
       <main className="flex h-screen items-center justify-center bg-surface px-8 text-center text-ink-text">
         <div>
-          <p className="text-[18px] font-semibold">{t("notOnMac")}</p>
+          <p className="text-[18px] font-semibold">{isWindows ? t("notOnPC") : t("notOnMac")}</p>
           <p className="mt-2 text-[14px] text-ink-secondary">{error}</p>
         </div>
       </main>
     );
   }
   if (!recording) {
-    return <main className="h-screen bg-surface" />;
+    return (
+      <main className="flex h-screen flex-col items-center justify-center gap-3 bg-surface text-ink-secondary" role="status" aria-live="polite">
+        <span className="clipy-boot-spinner" aria-hidden="true" />
+        <span className="text-[13px] font-medium">{t("loading")}</span>
+      </main>
+    );
   }
 
   const activeLine = lines.findIndex((line) => position >= line.startMs && position < line.endMs);
@@ -118,7 +124,7 @@ export default function Viewer() {
           <p className="text-[12px] text-ink-secondary">
             {clock(recording.durationMs)}
             {recording.clickCount > 0 ? ` · ${t("clicks", { count: recording.clickCount })}` : ""}
-            {` · ${t("onThisMac")}`}
+            {` · ${isWindows ? t("onThisPC") : t("onThisMac")}`}
           </p>
         </div>
         {recording.stage !== "ready" && (
@@ -134,7 +140,7 @@ export default function Viewer() {
           onClick={() => void revealLocalRecordingFile(recording.arecPath).catch(() => {})}
           className="rounded-full bg-row px-4 py-2 text-[13px] font-semibold hover:bg-row-hover"
         >
-          {t("showInFinder")}
+          {isWindows ? t("showInExplorer") : t("showInFinder")}
         </button>
       </header>
 
