@@ -1115,6 +1115,7 @@
     "filterLabel": "显示",
     "clearAll": "全部清除",
     "clearAllTitle": "收藏的内容会保留",
+    "clearAllConfirm": "{count, plural, other {删除 # 项}}",
     "hint": "已通过 {hotkey} 打开。有些应用用这个快捷键粘贴纯文本。你可以在 Clipy 设置 → 偏好设置 → 快捷键中更改。",
     "dismissHint": "关闭提示",
     "headings": {
