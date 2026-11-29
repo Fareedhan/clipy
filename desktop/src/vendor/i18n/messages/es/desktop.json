@@ -121,6 +121,7 @@
     "openingSignIn": "Abriendo el inicio de sesión…",
     "signInToRecord": "Inicia sesión para grabar localmente",
     "totalOnDevice": "{size} en esta {device} · se borran a los {days} días si no las conservas",
+    "totalOnDeviceNever": "{size} en esta {device} · nunca se borran automáticamente",
     "windowsAudio": "El audio se transcribe en el servidor de Clipy y luego se borra de allí. El video se queda en esta PC.",
     "hidePrevious": "Ocultar grabaciones anteriores",
     "previous": "Grabaciones anteriores ({count})",
@@ -243,7 +244,14 @@
     "clipboardClash": "{app} también se abre con {hotkey}, así que puede quedarse con la tecla en lugar de Clipy. Desinstala {app} o elige otra tecla para Portapapeles en Atajos.",
     "shortcutsHint": "Haz clic en un campo y presiona las teclas.",
     "localInfo": "Las grabaciones locales y su contexto AREC se quedan en la carpeta de Clipy en esta {device} y se borran a los {days} días si no las conservas. Las grabaciones en la nube guardan una copia local solo hasta que termina la subida.",
+    "localInfoNever": "Las grabaciones locales y su contexto AREC se quedan en la carpeta de Clipy en esta {device} y nunca se borran automáticamente. Las grabaciones en la nube guardan una copia local solo hasta que termina la subida.",
     "localInfoWindows": "Local AI transcribe el audio en el servidor de Clipy y luego lo borra de allí; el video nunca sale de esta PC.",
+    "retention": {
+      "title": "Conservar grabaciones locales",
+      "subtitle": "Las más antiguas van a la Papelera si no las conservas.",
+      "days": "{days} días",
+      "never": "No borrar"
+    },
     "openArec": {
       "title": "Abrir el AREC cuando esté listo",
       "subtitle": "Las grabaciones locales se abren en el visor en cuanto terminan. Desactivado: no se abre ninguna ventana, pero la ruta del AREC se copia igualmente, lista para pegar en tu agente."

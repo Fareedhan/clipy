@@ -639,8 +639,21 @@ export function onLocalRecordingProgress(
   );
 }
 
-export function listLocalRecordings(): Promise<LocalRecordingProgressDto[]> {
-  return invoke<LocalRecordingProgressDto[]>("list_local_recordings");
+/** `retention_days` is how long unkept recordings stay; 0 means they never
+ * expire. */
+export interface LocalRecordingListingDto {
+  retention_days: number;
+  recordings: LocalRecordingProgressDto[];
+}
+
+export function listLocalRecordings(): Promise<LocalRecordingListingDto> {
+  return invoke<LocalRecordingListingDto>("list_local_recordings");
+}
+
+/** Saves the retention period (7, 14 or 30 days, or 0 for never). A shorter
+ * period moves older unkept recordings to the Trash at the next listing. */
+export function setLocalRetentionDays(days: number): Promise<void> {
+  return invoke<void>("set_local_retention_days", { days });
 }
 
 export function onWebcamStart(handler: (deviceId: string | null) => void): Promise<UnlistenFn> {

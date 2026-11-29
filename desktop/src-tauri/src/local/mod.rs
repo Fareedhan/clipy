@@ -48,8 +48,20 @@ const TRANSCRIPT_CHUNK_MS: u64 = 10_000;
 /// A local recording is a working artifact for one task, so it expires by age
 /// rather than by a size cap: a cap would evict the repro still being worked on
 /// because longer recordings were made after it. Expiry moves the folder to the
-/// Trash, where macOS keeps it recoverable.
-const LOCAL_RETENTION_MS: u64 = 14 * 24 * 60 * 60 * 1000;
+/// Trash, where macOS keeps it recoverable. How long "by age" is comes from
+/// the user's setting; this file is the only place the periods are defined,
+/// and the UI reads the current one from the listing.
+const DEFAULT_RETENTION_DAYS: u32 = 14;
+/// The retention value that means no recording expires.
+const RETENTION_NEVER: u32 = 0;
+/// The periods a person can choose, in days.
+const RETENTION_CHOICES: [u32; 4] = [7, DEFAULT_RETENTION_DAYS, 30, RETENTION_NEVER];
+/// The file in the app data folder that holds the chosen period. It is not a
+/// key in `settings.json`: the settings store ignores a load error, so a damaged
+/// file would look like no choice at all, and the next save of any setting would
+/// make that permanent. Either would bring back the default over "never".
+const RETENTION_FILE: &str = "local-retention-days";
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// Editor intermediates the AREC never links. Reclaimed once the document is
 /// final so a finished folder keeps only evidence an agent can actually read.
 const RECLAIMABLE: [&str; 3] = [
@@ -2148,6 +2160,61 @@ fn recording_time(ms: u64) -> String {
     )
 }
 
+/// The saved period. No file means nothing was chosen, so the default. A file
+/// that cannot be read, or holds anything but one of the choices, means never:
+/// guessing a period could trash recordings that someone chose to hold on to.
+fn read_retention_days(path: &Path) -> u32 {
+    match std::fs::read_to_string(path) {
+        Ok(text) => text
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|days| RETENTION_CHOICES.contains(days))
+            .unwrap_or(RETENTION_NEVER),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => DEFAULT_RETENTION_DAYS,
+        Err(error) => {
+            tracing::warn!("could not read the local retention setting: {error}");
+            RETENTION_NEVER
+        }
+    }
+}
+
+/// Replaces the file in one step, so an interrupted save leaves the old choice.
+fn write_retention_days(path: &Path, days: u32) -> Result<()> {
+    if !RETENTION_CHOICES.contains(&days) {
+        bail!("Unsupported retention period: {days} days");
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, days.to_string())?;
+    std::fs::rename(temp, path)?;
+    Ok(())
+}
+
+fn retention_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
+    Ok(app.path().app_data_dir()?.join(RETENTION_FILE))
+}
+
+fn retention_days<R: Runtime>(app: &AppHandle<R>) -> u32 {
+    match retention_path(app) {
+        Ok(path) => read_retention_days(&path),
+        // The choice is unknown, so nothing may expire on this pass.
+        Err(error) => {
+            tracing::warn!("could not locate the local retention setting: {error:#}");
+            RETENTION_NEVER
+        }
+    }
+}
+
+/// What the UI lists: the recordings, and the period their expiry follows.
+#[derive(Serialize)]
+pub struct LocalListing {
+    pub retention_days: u32,
+    pub recordings: Vec<Status>,
+}
+
 /// One pass over the recordings folder: expire, reclaim, then measure.
 /// Takes `trash` as a parameter so the policy is testable without the
 /// macOS-only bridge.
@@ -2155,6 +2222,7 @@ fn scan_local_recordings(
     root: &Path,
     busy: bool,
     now_ms: u64,
+    retention_days: u32,
     trash: &dyn Fn(&Path) -> Result<()>,
 ) -> Result<Vec<Status>> {
     if !root.exists() {
@@ -2187,8 +2255,10 @@ fn scan_local_recordings(
                 "Processing interrupted. Saved files remain local; retry to finish.".into();
         }
         row.kept = dir.join("keep").exists();
-        row.expires_at_ms =
-            (!row.kept).then(|| row.updated_at_ms.saturating_add(LOCAL_RETENTION_MS));
+        row.expires_at_ms = (!row.kept && retention_days != RETENTION_NEVER).then(|| {
+            row.updated_at_ms
+                .saturating_add(u64::from(retention_days) * DAY_MS)
+        });
         // Never expire while a recording is processing: the busy folder is not
         // identifiable from here, and a wrong guess deletes live evidence.
         if !busy && row.expires_at_ms.is_some_and(|at| at <= now_ms) {
@@ -2215,9 +2285,15 @@ fn trash_folder(dir: &Path) -> Result<()> {
     native(json!({"op":"trash", "directory":dir})).map(|_| ())
 }
 
-fn sweep<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<Status>> {
+fn sweep<R: Runtime>(app: &AppHandle<R>) -> Result<LocalListing> {
     let busy = app.state::<LocalState>().busy.load(Ordering::SeqCst);
-    scan_local_recordings(&root(app)?, busy, now_ms()?, &trash_folder)
+    let retention_days = retention_days(app);
+    let recordings =
+        scan_local_recordings(&root(app)?, busy, now_ms()?, retention_days, &trash_folder)?;
+    Ok(LocalListing {
+        retention_days,
+        recordings,
+    })
 }
 
 /// One pass at launch, so a folder still clears for someone who tried Local,
@@ -2235,12 +2311,21 @@ pub fn sweep_on_launch<R: Runtime>(app: &AppHandle<R>) {
 }
 
 #[tauri::command]
-pub async fn list_local_recordings(app: AppHandle) -> Result<Vec<Status>, String> {
+pub async fn list_local_recordings(app: AppHandle) -> Result<LocalListing, String> {
     // The panel polls this, and a pass stats every file, so keep it off the
     // main thread.
     tauri::async_runtime::spawn_blocking(move || sweep(&app))
         .await
         .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Saves how long unkept recordings stay. The next listing applies it, so a
+/// shorter period moves recordings already older than it to the Trash.
+#[tauri::command]
+pub fn set_local_retention_days(app: AppHandle, days: u32) -> Result<(), String> {
+    retention_path(&app)
+        .and_then(|path| write_retention_days(&path, days))
         .map_err(|e| e.to_string())
 }
 
@@ -3195,8 +3280,15 @@ mod tests {
 
     #[test]
     fn listing_expires_by_age_reclaims_and_reports_size() {
+        for days in [7, 14, 30] {
+            assert_listing_expires_after(days);
+        }
+    }
+
+    fn assert_listing_expires_after(days: u32) {
         let root = tempfile::tempdir().unwrap();
-        let now = LOCAL_RETENTION_MS * 4;
+        let period = u64::from(days) * DAY_MS;
+        let now = period * 4;
         let fresh = ready_recording(
             root.path(),
             "33333333-3333-4333-8333-333333333333",
@@ -3205,17 +3297,17 @@ mod tests {
         let expired = ready_recording(
             root.path(),
             "44444444-4444-4444-8444-444444444444",
-            now - LOCAL_RETENTION_MS - 1,
+            now - period - 1,
         );
         let pinned = ready_recording(
             root.path(),
             "55555555-5555-4555-8555-555555555555",
-            now - LOCAL_RETENTION_MS * 3,
+            now - period * 3,
         );
         std::fs::write(pinned.join("keep"), b"keep").unwrap();
 
         let trashed = std::cell::RefCell::new(Vec::new());
-        let rows = scan_local_recordings(root.path(), false, now, &|dir| {
+        let rows = scan_local_recordings(root.path(), false, now, days, &|dir| {
             trashed.borrow_mut().push(dir.to_path_buf());
             std::fs::remove_dir_all(dir)?;
             Ok(())
@@ -3233,7 +3325,7 @@ mod tests {
         );
         // A pinned recording never expires, however old it is.
         assert!(rows[1].kept && rows[1].expires_at_ms.is_none());
-        assert_eq!(rows[0].expires_at_ms, Some(now - 1000 + LOCAL_RETENTION_MS));
+        assert_eq!(rows[0].expires_at_ms, Some(now - 1000 + period));
         // Listing reclaims folders finished by older builds and corrects their
         // document, so a listed size is the size after reclaim.
         assert!(!fresh.join("audio").exists());
@@ -3247,15 +3339,65 @@ mod tests {
     }
 
     #[test]
+    fn listing_with_never_gives_no_recording_an_expiry() {
+        let root = tempfile::tempdir().unwrap();
+        let now = 365 * DAY_MS;
+        let old = ready_recording(root.path(), "88888888-8888-4888-8888-888888888888", 0);
+        let rows = scan_local_recordings(root.path(), false, now, RETENTION_NEVER, &|_| {
+            panic!("must not trash when recordings never expire")
+        })
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].expires_at_ms, None);
+        assert!(old.join("recording.mp4").exists());
+    }
+
+    #[test]
+    fn retention_defaults_to_14_days_and_keeps_each_choice() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("data").join(RETENTION_FILE);
+        assert_eq!(read_retention_days(&path), 14);
+        // Saved over each other, so replacing an existing file is covered.
+        for days in RETENTION_CHOICES {
+            write_retention_days(&path, days).unwrap();
+            assert_eq!(read_retention_days(&path), days);
+        }
+    }
+
+    #[test]
+    fn retention_rejects_a_period_that_is_not_offered() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(RETENTION_FILE);
+        write_retention_days(&path, 30).unwrap();
+        assert!(write_retention_days(&path, 1).is_err());
+        assert_eq!(read_retention_days(&path), 30);
+    }
+
+    #[test]
+    fn damaged_or_unreadable_retention_never_expires() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(RETENTION_FILE);
+        for damaged in ["", "\0\0", "1", "-7", "7.5", "seven", "{\"days\":7}"] {
+            std::fs::write(&path, damaged).unwrap();
+            assert_eq!(read_retention_days(&path), RETENTION_NEVER, "{damaged:?}");
+        }
+        // A directory where the file should be is a read error, not a missing file.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(read_retention_days(&path), RETENTION_NEVER);
+    }
+
+    #[test]
     fn listing_never_expires_while_processing() {
         let root = tempfile::tempdir().unwrap();
-        let now = LOCAL_RETENTION_MS * 4;
+        let period = u64::from(DEFAULT_RETENTION_DAYS) * DAY_MS;
+        let now = period * 4;
         let expired = ready_recording(
             root.path(),
             "66666666-6666-4666-8666-666666666666",
-            now - LOCAL_RETENTION_MS - 1,
+            now - period - 1,
         );
-        let rows = scan_local_recordings(root.path(), true, now, &|_| {
+        let rows = scan_local_recordings(root.path(), true, now, DEFAULT_RETENTION_DAYS, &|_| {
             panic!("must not trash while a recording is processing")
         })
         .unwrap();

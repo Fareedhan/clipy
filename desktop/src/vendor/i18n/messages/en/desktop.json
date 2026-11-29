@@ -130,6 +130,7 @@
     "openingSignIn": "Opening sign-in…",
     "signInToRecord": "Sign in to record locally",
     "totalOnDevice": "{size} on this {device} · clears after {days} days unless kept",
+    "totalOnDeviceNever": "{size} on this {device} · never cleared automatically",
     "windowsAudio": "Audio is transcribed on Clipy's server and deleted there afterwards. Video stays on this PC.",
     "hidePrevious": "Hide previous recordings",
     "previous": "Previous recordings ({count})",
@@ -314,7 +315,14 @@
     "clipboardClash": "{app} also opens on {hotkey}, so it may get the key instead of Clipy. Uninstall {app}, or pick another key for Clipboard under Shortcuts.",
     "shortcutsHint": "Click a field and press the keys.",
     "localInfo": "Local recordings and their AREC context stay in Clipy's folder on this {device} and clear after {days} days unless kept. Cloud recordings keep a local copy only until the upload completes.",
+    "localInfoNever": "Local recordings and their AREC context stay in Clipy's folder on this {device} and are never cleared automatically. Cloud recordings keep a local copy only until the upload completes.",
     "localInfoWindows": "Local AI transcribes the audio on Clipy's server and deletes it there afterwards; the video never leaves this PC.",
+    "retention": {
+      "title": "Keep local recordings for",
+      "subtitle": "Older recordings move to the Trash unless kept.",
+      "days": "{days} days",
+      "never": "Never delete"
+    },
     "openArec": {
       "title": "Open the AREC when it's ready",
       "subtitle": "Local recordings open in the viewer as soon as they finish. Off: no window, but the AREC path is copied either way, ready to paste to your agent."

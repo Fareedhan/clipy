@@ -17,9 +17,10 @@ type LocalRecording = {
   expires_at_ms: number | null;
 };
 
+/** `list_local_recordings`: `retention_days` is 0 when nothing expires. */
+type LocalListing = { retention_days: number; recordings: LocalRecording[] };
+
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** How long an unkept local recording stays, as `local` in Rust clears it. */
-const RETENTION_DAYS = 14;
 
 type LocalT = ReturnType<typeof useTranslations<"desktop.local">>;
 
@@ -38,15 +39,17 @@ const formatExpiry = (t: LocalT, row: LocalRecording) => {
 
 /**
  * `listAll` is the recorder strip's Local library sheet: every recording at
- * once, and an empty state instead of nothing.
+ * once, and an empty state instead of nothing. `onRetentionDays` reports the
+ * retention period each listing came with.
  */
-export default function LocalModePanel({ signedIn, listAll = false }: { signedIn: boolean; listAll?: boolean }) {
+export default function LocalModePanel({ signedIn, listAll = false, onRetentionDays }: { signedIn: boolean; listAll?: boolean; onRetentionDays?: (days: number) => void }) {
   const t = useTranslations("desktop.local");
   const format = useFormatter();
   const [busy, setBusy] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [recordings, setRecordings] = useState<LocalRecording[]>([]);
+  const [retentionDays, setRetentionDays] = useState(0);
   const [showAll, setShowAll] = useState(listAll);
   const [loaded, setLoaded] = useState(false);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
@@ -54,10 +57,12 @@ export default function LocalModePanel({ signedIn, listAll = false }: { signedIn
   const refreshSeq = useRef(0);
   const refresh = useCallback(() => {
     const seq = ++refreshSeq.current;
-    return invoke<LocalRecording[]>("list_local_recordings")
-      .then((rows) => {
+    return invoke<LocalListing>("list_local_recordings")
+      .then((listing) => {
         if (seq !== refreshSeq.current) return;
-        setRecordings(rows);
+        setRecordings(listing.recordings);
+        setRetentionDays(listing.retention_days);
+        onRetentionDays?.(listing.retention_days);
         setReadError(null);
       })
       .catch((err) => {
@@ -67,7 +72,7 @@ export default function LocalModePanel({ signedIn, listAll = false }: { signedIn
       .finally(() => {
         if (seq === refreshSeq.current) setLoaded(true);
       });
-  }, []);
+  }, [onRetentionDays]);
   useEffect(() => {
     let active = true;
     const poll = () => { if (active) void refresh(); };
@@ -113,8 +118,10 @@ export default function LocalModePanel({ signedIn, listAll = false }: { signedIn
         <p className="shrink-0 text-ink-secondary">{formatBytes(row.bytes)}</p>
       </div>
       <p className="text-ink-secondary">
-        {showAll && row.updated_at_ms && `${format.dateTime(new Date(row.updated_at_ms), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} · `}
-        {formatExpiry(t, row)}
+        {[
+          showAll && row.updated_at_ms ? format.dateTime(new Date(row.updated_at_ms), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : null,
+          formatExpiry(t, row),
+        ].filter(Boolean).join(" · ")}
       </p>
       {row.stage !== "ready" && <p className="mt-1 text-ink-secondary">{row.stage === "failed" ? row.message : t("preparing")}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -139,7 +146,9 @@ export default function LocalModePanel({ signedIn, listAll = false }: { signedIn
       {!LOCAL_EDITION && !signedIn && <button type="button" onClick={() => void signIn()} disabled={busy}
         className="text-flash-600 disabled:opacity-40">{busy ? t("openingSignIn") : t("signInToRecord")}</button>}
       {error && <p role="alert" className="text-flash-600">{error}</p>}
-      {recordings.length > 0 && <p className="text-ink-secondary">{t("totalOnDevice", { size: formatBytes(total), device: deviceName, days: RETENTION_DAYS })}</p>}
+      {recordings.length > 0 && <p className="text-ink-secondary">{retentionDays === 0
+        ? t("totalOnDeviceNever", { size: formatBytes(total), device: deviceName })
+        : t("totalOnDevice", { size: formatBytes(total), device: deviceName, days: retentionDays })}</p>}
       {/* Windows has no on-device speech engine: say where the audio goes. */}
       {!LOCAL_EDITION && isWindows && <p className="text-ink-secondary">{t("windowsAudio")}</p>}
       {listAll && recordings.map(recordingCard)}
