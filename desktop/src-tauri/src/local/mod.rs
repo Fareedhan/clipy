@@ -283,6 +283,20 @@ fn native(input: Value) -> Result<Value> {
     }
 }
 
+/// Maps a Windows frame-extraction slot result to the same JSON shape `apple.m`
+/// produces on macOS, marking per-frame decode errors as `undecodable` while
+/// leaving cancel, timeout, and save failures fatal.
+#[cfg(any(target_os = "windows", test))]
+fn frame_result_json(result: Result<f64, media::FrameError>) -> Value {
+    match result {
+        Ok(seconds) => json!({"seconds": seconds}),
+        Err(error) if error.is_undecodable() => {
+            json!({"error": error.message(), "undecodable": true})
+        }
+        Err(error) => json!({"error": error.message()}),
+    }
+}
+
 /// The Windows side of `apple.m`: the same op vocabulary on FFmpeg and Win32.
 /// `transcribe` is deliberately not an op here; `process` sends the finished
 /// recording's audio to Clipy instead (`transcribe_through_clipy`).
@@ -333,13 +347,7 @@ fn native_windows(input: Value) -> Result<Value> {
                 .collect();
             let results =
                 media::extract_frames(Path::new(&text("video")), &requests, Path::new(&text("cancel")))?;
-            let frames: Vec<Value> = results
-                .into_iter()
-                .map(|result| match result {
-                    Ok(seconds) => json!({"seconds": seconds}),
-                    Err(error) => json!({"error": error}),
-                })
-                .collect();
+            let frames: Vec<Value> = results.into_iter().map(frame_result_json).collect();
             Ok(json!({"frames": frames}))
         }
         other => bail!("Unknown local operation: {other}"),
@@ -3370,6 +3378,58 @@ mod tests {
             .unwrap();
         assert_eq!(frames.len(), 3);
         for (frame, name) in frames.iter().zip(["a", "b", "c"]) {
+            assert!(frame["error"].is_null(), "{name}: {frame}");
+            assert!(
+                out.path()
+                    .join(format!("{name}.jpg"))
+                    .metadata()
+                    .unwrap()
+                    .len()
+                    > 100
+            );
+        }
+    }
+
+    #[test]
+    fn windows_frame_errors_preserve_undecodable_vs_fatal_contract() {
+        assert_eq!(
+            frame_result_json(Ok(1.25)),
+            json!({"seconds": 1.25})
+        );
+        assert_eq!(
+            frame_result_json(Err(media::FrameError::Undecodable(
+                "Could not decode local frame.".into()
+            ))),
+            json!({"error": "Could not decode local frame.", "undecodable": true})
+        );
+        assert_eq!(
+            frame_result_json(Err(media::FrameError::Fatal(
+                "Local frame extraction cancelled.".into()
+            ))),
+            json!({"error": "Local frame extraction cancelled."})
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_native_frames_handle_repeated_and_past_end_requests() {
+        crate::encoder::Mp4Encoder::init_global();
+        let video = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/local-sample.mp4");
+        let out = tempfile::tempdir().unwrap();
+        let requests: Vec<Value> = ["a", "b", "c", "d"]
+            .iter()
+            .zip([1.01, 1.01, 1.5, 2.0])
+            .map(|(name, seconds)| {
+                json!({"seconds": seconds, "output": out.path().join(format!("{name}.jpg"))})
+            })
+            .collect();
+        let frames = native(json!({"op":"frames", "video":video, "frames":requests})).unwrap()
+            ["frames"]
+            .as_array()
+            .cloned()
+            .unwrap();
+        assert_eq!(frames.len(), 4);
+        for (frame, name) in frames.iter().zip(["a", "b", "c", "d"]) {
             assert!(frame["error"].is_null(), "{name}: {frame}");
             assert!(
                 out.path()
