@@ -125,6 +125,43 @@ async function linuxWindows(xDisplay: string, run: Runner, env: NodeJS.ProcessEn
   return out;
 }
 
+/** Monitor source names from `pactl list short sources`. */
+export function parsePactlMonitors(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const name = trimmed.split(/\s+/)[1];
+    if (name && name.endsWith(".monitor")) out.push(name);
+  }
+  return out;
+}
+
+/**
+ * The `.monitor` source name for the default PulseAudio / PipeWire sink, or null
+ * when `pactl` is unavailable or no default sink is configured.
+ */
+export async function defaultSinkMonitor(run: Runner = realRunner, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  const direct = await run("pactl", ["get-default-sink"], env);
+  const sinkFromDirect = direct.status === 0 ? direct.stdout.trim() : "";
+  if (sinkFromDirect) {
+    return sinkFromDirect.endsWith(".monitor") ? sinkFromDirect : `${sinkFromDirect}.monitor`;
+  }
+  // PulseAudio < 14 has no `get-default-sink` subcommand; fall back to `pactl info`.
+  const info = await run("pactl", ["info"], env);
+  if (info.status !== 0) return null;
+  const m = /^Default Sink:[ \t]*(.+)$/m.exec(info.stdout);
+  const sinkFromInfo = m ? m[1].trim() : "";
+  if (!sinkFromInfo) return null;
+  return sinkFromInfo.endsWith(".monitor") ? sinkFromInfo : `${sinkFromInfo}.monitor`;
+}
+
+/** PulseAudio / PipeWire monitor sources for recording system audio on Linux. */
+export async function listSystemAudioSources(run: Runner = realRunner, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  const r = await run("pactl", ["list", "short", "sources"], env);
+  return r.status === 0 ? parsePactlMonitors(r.stdout) : [];
+}
+
 // ---------------------------------------------------------------------------
 // macOS
 // ---------------------------------------------------------------------------

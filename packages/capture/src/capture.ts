@@ -13,14 +13,26 @@ import { dirname, resolve } from "node:path";
 import { isWaylandSession, hasDevice, SCREEN_RECORDING_HINT } from "./check.js";
 import { trackChild } from "./children.js";
 import { xEnv } from "./xauth.js";
-import { buildFfmpegArgs, pickH264Encoder, type AudioInput, type CapturePlan, type H264Encoder, type Rect, type VideoInput } from "./ffmpegArgs.js";
+import {
+  buildFfmpegArgs,
+  checkGain,
+  pickH264Encoder,
+  supportsAmixNormalize,
+  type AudioInput,
+  type CapturePlan,
+  type H264Encoder,
+  type Rect,
+  type VideoInput,
+} from "./ffmpegArgs.js";
 import { currentPlatform, ffmpegPath, ffprobePath, realRunner, sleep, type Runner } from "./proc.js";
 import { samplesToEvents, startPointerSampler, type PointerSampler } from "./sidecar.js";
 import {
   avfoundationScreens,
+  defaultSinkMonitor,
   linuxScreens,
   listAvfoundation,
   listDshowAudio,
+  parsePactlMonitors,
   parseSourceId,
   parseWindowGeometry,
   primaryFirst,
@@ -157,18 +169,84 @@ export async function probe(path: string, run: Runner = realRunner, env: NodeJS.
   return r.status === 0 ? parseProbeJson(r.stdout) : null;
 }
 
-const encoderCache = new Map<string, { encoder: H264Encoder | null; devices: string }>();
+const encoderCache = new Map<string, { encoder: H264Encoder | null; devices: string; amixNormalize: boolean }>();
 
-async function ffmpegFeatures(ffmpeg: string, platform: Platform, env: NodeJS.ProcessEnv): Promise<{ encoder: H264Encoder | null; devices: string }> {
+async function ffmpegFeatures(
+  ffmpeg: string,
+  platform: Platform,
+  env: NodeJS.ProcessEnv,
+): Promise<{ encoder: H264Encoder | null; devices: string; amixNormalize: boolean }> {
   const cached = encoderCache.get(ffmpeg);
   if (cached) return cached;
-  const [encoders, devices] = await Promise.all([
+  const [encoders, devices, amixHelp] = await Promise.all([
     realRunner(ffmpeg, ["-hide_banner", "-encoders"], env),
     realRunner(ffmpeg, ["-hide_banner", "-devices"], env),
+    realRunner(ffmpeg, ["-hide_banner", "-h", "filter=amix"], env),
   ]);
-  const features = { encoder: pickH264Encoder(encoders.stdout + encoders.stderr, platform), devices: devices.stdout + devices.stderr };
+  const features = {
+    encoder: pickH264Encoder(encoders.stdout + encoders.stderr, platform),
+    devices: devices.stdout + devices.stderr,
+    amixNormalize: amixHelp.status === 0 && supportsAmixNormalize(amixHelp.stdout + amixHelp.stderr),
+  };
   encoderCache.set(ffmpeg, features);
   return features;
+}
+
+/**
+ * Resolve Linux audio inputs (microphone and/or PulseAudio system monitor).
+ * Missing `pactl`, missing sinks, or missing `pulse` input degrade to warnings
+ * so the recording still proceeds.
+ */
+export async function resolveLinuxAudio(
+  options: Pick<CaptureOptions, "microphone" | "systemAudio">,
+  devices: string,
+  run: Runner = realRunner,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ audio?: AudioInput; systemAudio?: AudioInput; warnings: string[] }> {
+  const warnings: string[] = [];
+  let audio: AudioInput | undefined;
+  if (options.microphone) {
+    const device = typeof options.microphone === "string" ? options.microphone : "default";
+    if (hasDevice(devices, "pulse")) audio = { backend: "pulse", device };
+    else if (hasDevice(devices, "alsa")) audio = { backend: "alsa", device };
+    else warnings.push("this ffmpeg has neither pulse nor alsa input; recording without the microphone");
+  }
+
+  let systemAudio: AudioInput | undefined;
+  if (options.systemAudio) {
+    // System audio requires PulseAudio/PipeWire monitor sources; ALSA cannot tap speaker output directly.
+    if (!hasDevice(devices, "pulse")) {
+      warnings.push("this ffmpeg has no pulse input; recording without system audio");
+    } else if (typeof options.systemAudio === "string") {
+      const want = options.systemAudio.trim();
+      if (!want) {
+        warnings.push("system audio monitor name was empty; recording without system audio");
+      } else {
+        const monitor = want.endsWith(".monitor") ? want : `${want}.monitor`;
+        const r = await run("pactl", ["list", "short", "sources"], env);
+        if (r.status !== 0) {
+          warnings.push(
+            r.status === null
+              ? "pactl was not found; recording without system audio"
+              : "pactl failed to list audio sources; recording without system audio",
+          );
+        } else if (parsePactlMonitors(r.stdout).includes(monitor)) {
+          systemAudio = { backend: "pulse", device: monitor };
+        } else {
+          warnings.push(`system audio monitor "${monitor}" was not found; recording without system audio`);
+        }
+      }
+    } else {
+      const monitor = await defaultSinkMonitor(run, env);
+      if (monitor) {
+        systemAudio = { backend: "pulse", device: monitor };
+      } else {
+        warnings.push("could not find the default PulseAudio sink monitor (pactl missing or no default sink); recording without system audio");
+      }
+    }
+  }
+
+  return { audio, systemAudio, warnings };
 }
 
 interface Resolved {
@@ -214,14 +292,9 @@ async function resolveLinux(options: CaptureOptions, base: Omit<CapturePlan, "vi
       if (s) geometry = { x: 0, y: 0, width: s.width, height: s.height };
     }
   }
-  let audio: AudioInput | undefined;
-  if (options.microphone) {
-    const device = typeof options.microphone === "string" ? options.microphone : "default";
-    if (hasDevice(devices, "pulse")) audio = { backend: "pulse", device };
-    else if (hasDevice(devices, "alsa")) audio = { backend: "alsa", device };
-    else warnings.push("this ffmpeg has neither pulse nor alsa input; recording without the microphone");
-  }
-  return { plans: [{ plan: { ...base, video, audio }, label: "x11grab" }], geometry, warnings, windowCapture: source.kind === "window" };
+  const { audio, systemAudio, warnings: audioWarnings } = await resolveLinuxAudio(options, devices, realRunner, env);
+  warnings.push(...audioWarnings);
+  return { plans: [{ plan: { ...base, video, audio, systemAudio }, label: "x11grab" }], geometry, warnings, windowCapture: source.kind === "window" };
 }
 
 async function resolveMac(options: CaptureOptions, base: Omit<CapturePlan, "video" | "audio">, sampler: PointerSampler, env: NodeJS.ProcessEnv): Promise<Resolved> {
@@ -333,12 +406,14 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
   const fps = options.fps ?? 30;
   if (!Number.isFinite(fps) || fps < 1 || fps > 120) throw new Error(`fps must be between 1 and 120 (got ${fps})`);
   if (options.maxSeconds !== undefined && !(options.maxSeconds > 0)) throw new Error("maxSeconds must be positive");
+  checkGain("micGain", options.micGain);
+  checkGain("systemGain", options.systemGain);
   const outPath = resolve(options.outPath);
   mkdirSync(dirname(outPath), { recursive: true });
 
   const features = await ffmpegFeatures(ffmpeg, platform, env);
   if (!features.encoder) throw new Error("this ffmpeg has no H.264 encoder (libx264); run checkCapture for install steps");
-  const base = { fps, encoder: features.encoder, maxSeconds: options.maxSeconds, cursor: options.cursor, output: outPath };
+  const base = { fps, encoder: features.encoder, amixNormalize: features.amixNormalize, micGain: options.micGain, systemGain: options.systemGain, maxSeconds: options.maxSeconds, cursor: options.cursor, output: outPath };
 
   const xDisplay = options.xDisplay ?? env.DISPLAY;
   const sampler = startPointerSampler(platform, { xDisplay, env });

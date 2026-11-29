@@ -6,11 +6,14 @@ import type { Runner, RunResult } from "../src/proc.js";
 import { FAKE_FFMPEG } from "./fakeTools.js";
 import {
   avfoundationScreens,
+  defaultSinkMonitor,
   listMicrophones,
   listSources,
+  listSystemAudioSources,
   parseAvfoundationDevices,
   parseClientList,
   parseDshowAudioDevices,
+  parsePactlMonitors,
   parsePactlSources,
   parseProbedScreenSize,
   parseScreensLine,
@@ -310,5 +313,57 @@ describe("listMicrophones", () => {
     const noFfmpeg = { PATH: "" };
     expect(await listMicrophones("darwin", { env: noFfmpeg, run: fakeRunner({}) })).toEqual([]);
     expect(await listMicrophones("win32", { env: noFfmpeg, run: fakeRunner({}) })).toEqual([]);
+  });
+});
+
+const PACTL_MONITOR_SOURCES = [
+  "0\talsa_output.pci-0000_00_1f.3.analog-stereo.monitor\tPipeWire\tfloat32le 2ch 48000Hz\tSUSPENDED",
+  "1\talsa_input.pci-0000_00_1f.3.analog-stereo\tPipeWire\tfloat32le 2ch 48000Hz\tRUNNING",
+  "2\tbluez_output.00_11_22_33_44_55.1.monitor\tPipeWire\ts16le 2ch 44100Hz\tIDLE",
+  "",
+].join("\n");
+
+describe("Linux system audio (pactl)", () => {
+  it("parses .monitor sources from pactl list short sources", () => {
+    expect(parsePactlMonitors(PACTL_MONITOR_SOURCES)).toEqual([
+      "alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
+      "bluez_output.00_11_22_33_44_55.1.monitor",
+    ]);
+    expect(parsePactlMonitors("")).toEqual([]);
+  });
+
+  it("resolves defaultSinkMonitor via pactl get-default-sink", async () => {
+    const mon = await defaultSinkMonitor(fakeRunner({ "get-default-sink": { stdout: "alsa_output.pci-0000_00_1f.3.analog-stereo\n" } }));
+    expect(mon).toBe("alsa_output.pci-0000_00_1f.3.analog-stereo.monitor");
+  });
+
+  it("falls back to pactl info when get-default-sink fails", async () => {
+    const mon = await defaultSinkMonitor(
+      fakeRunner({
+        "get-default-sink": { status: 1, stderr: "No valid command specified." },
+        "pactl info": { stdout: "Server Name: pulseaudio\nDefault Sink: bluez_sink.AA_BB\nDefault Source: mic\n" },
+      }),
+    );
+    expect(mon).toBe("bluez_sink.AA_BB.monitor");
+  });
+
+  it("returns null from defaultSinkMonitor when pactl is missing or output is empty", async () => {
+    expect(await defaultSinkMonitor(fakeRunner({}))).toBeNull();
+    expect(
+      await defaultSinkMonitor(
+        fakeRunner({
+          "get-default-sink": { stdout: "   \n" },
+          "pactl info": { stdout: "Server Name: pulseaudio\nDefault Sink:   \n" },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("lists monitor sources with listSystemAudioSources", async () => {
+    expect(await listSystemAudioSources(fakeRunner({ "list short sources": { stdout: PACTL_MONITOR_SOURCES } }))).toEqual([
+      "alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
+      "bluez_output.00_11_22_33_44_55.1.monitor",
+    ]);
+    expect(await listSystemAudioSources(fakeRunner({}))).toEqual([]);
   });
 });
