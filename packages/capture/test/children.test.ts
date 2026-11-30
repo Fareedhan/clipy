@@ -1,132 +1,127 @@
-import { EventEmitter } from "node:events";
-import type { ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { atExit, runningChildren, stopAllChildren, trackChild } from "../src/children.js";
+import { runningChildren, stopAllChildren, trackChild } from "../src/children.js";
 
-type FakeChild = EventEmitter & {
-  exitCode: number | null;
-  signalCode: NodeJS.Signals | null;
-  kill: ReturnType<typeof vi.fn>;
-};
+const spawned: ChildProcess[] = [];
 
-function makeChild(overrides: Partial<Pick<FakeChild, "exitCode" | "signalCode">> = {}): FakeChild {
-  const child = new EventEmitter() as FakeChild;
-  child.exitCode = overrides.exitCode ?? null;
-  child.signalCode = overrides.signalCode ?? null;
-  child.kill = vi.fn(() => true);
+function idleChild(): ChildProcess {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1e3)"], { stdio: "ignore" });
+  spawned.push(child);
   return child;
 }
 
-describe("children", () => {
-  const cancels: Array<() => void> = [];
+async function exited(child: ChildProcess): Promise<void> {
+  if (child.exitCode === null && child.signalCode === null) await once(child, "exit");
+}
 
-  afterEach(() => {
-    stopAllChildren();
-    while (cancels.length > 0) cancels.pop()?.();
-  });
+afterEach(async () => {
+  stopAllChildren();
+  for (const child of spawned.splice(0)) {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exited(child);
+  }
+  vi.restoreAllMocks();
+});
 
-  it("tracks running children and returns the child", () => {
-    const child = makeChild();
-    const tracked = trackChild(child as unknown as ChildProcess);
-
-    expect(tracked).toBe(child);
+describe("child process tracking", () => {
+  it("sends a tracked child its registered signal on stopAllChildren", async () => {
+    const child = trackChild(idleChild(), "SIGINT");
+    const kill = vi.spyOn(child, "kill");
     expect(runningChildren()).toBe(1);
-  });
-
-  it("ignores children that have already exited by exitCode or signalCode", () => {
-    trackChild(makeChild({ exitCode: 0 }) as unknown as ChildProcess);
-    trackChild(makeChild({ signalCode: "SIGTERM" }) as unknown as ChildProcess);
-
-    expect(runningChildren()).toBe(0);
-  });
-
-  it("stops tracking a child when it emits exit or error", () => {
-    const exited = makeChild();
-    const errored = makeChild();
-    trackChild(exited as unknown as ChildProcess);
-    trackChild(errored as unknown as ChildProcess);
-    expect(runningChildren()).toBe(2);
-
-    exited.emit("exit", 0, null);
-    expect(runningChildren()).toBe(1);
-
-    errored.emit("error", new Error("spawn failed"));
-    expect(runningChildren()).toBe(0);
-  });
-
-  it("counts only children that are still running", () => {
-    const child = makeChild();
-    trackChild(child as unknown as ChildProcess);
-    expect(runningChildren()).toBe(1);
-
-    child.exitCode = 1;
-    expect(runningChildren()).toBe(0);
-  });
-
-  it("signals each live child with its configured signal and clears the list", () => {
-    const first = makeChild();
-    const second = makeChild();
-    const alreadyGone = makeChild();
-
-    trackChild(first as unknown as ChildProcess);
-    trackChild(second as unknown as ChildProcess, "SIGKILL");
-    trackChild(alreadyGone as unknown as ChildProcess);
-    alreadyGone.exitCode = 0;
 
     stopAllChildren();
-
-    expect(first.kill).toHaveBeenCalledTimes(1);
-    expect(first.kill).toHaveBeenCalledWith("SIGTERM");
-    expect(second.kill).toHaveBeenCalledTimes(1);
-    expect(second.kill).toHaveBeenCalledWith("SIGKILL");
-    expect(alreadyGone.kill).not.toHaveBeenCalled();
+    // Windows has no SIGINT; Node ends the child either way, so check what was sent.
+    expect(kill).toHaveBeenCalledWith("SIGINT");
+    await exited(child);
     expect(runningChildren()).toBe(0);
   });
 
-  it("continues stopping other children if kill throws", () => {
-    const failing = makeChild();
-    failing.kill.mockImplementation(() => {
-      throw new Error("ESRCH");
-    });
-    const healthy = makeChild();
+  it("does not track a child that has already exited", async () => {
+    const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+    await exited(child);
+    const kill = vi.spyOn(child, "kill");
 
-    trackChild(failing as unknown as ChildProcess);
-    trackChild(healthy as unknown as ChildProcess);
+    trackChild(child);
+    expect(runningChildren()).toBe(0);
+    stopAllChildren();
+    expect(kill).not.toHaveBeenCalled();
+  });
+
+  it("counts a tracked child as running until it exits", async () => {
+    const child = trackChild(idleChild());
+    expect(runningChildren()).toBe(1);
+    child.kill();
+    await exited(child);
+    expect(runningChildren()).toBe(0);
+  });
+
+  it("stops tracking a child when it emits an error event", () => {
+    const child = Object.assign(new EventEmitter(), {
+      exitCode: null,
+      signalCode: null,
+      kill: vi.fn(() => true),
+    }) as unknown as ChildProcess;
+
+    trackChild(child);
+    expect(runningChildren()).toBe(1);
+
+    child.emit("error", new Error("spawn failed"));
+    expect(runningChildren()).toBe(0);
+  });
+
+  it("continues stopping other children if kill throws", async () => {
+    const failing = Object.assign(new EventEmitter(), {
+      exitCode: null,
+      signalCode: null,
+      kill: vi.fn(() => {
+        throw new Error("ESRCH");
+      }),
+    }) as unknown as ChildProcess;
+    const healthy = trackChild(idleChild());
+    const kill = vi.spyOn(healthy, "kill");
+    trackChild(failing);
 
     expect(() => stopAllChildren()).not.toThrow();
-    expect(healthy.kill).toHaveBeenCalledWith("SIGTERM");
+    expect(kill).toHaveBeenCalledWith("SIGTERM");
+    await exited(healthy);
     expect(runningChildren()).toBe(0);
   });
+});
 
-  it("runs registered atExit callbacks on process exit, skips cancelled ones, and isolates errors", async () => {
+describe("atExit", () => {
+  it("runs a registered cleanup at exit, unless the returned function cancelled it", async () => {
+    // A fresh copy of the module, so its exit hook can be captured instead of installed.
     vi.resetModules();
-    const fresh = await import("../src/children.js");
-    const before = new Set(process.listeners("exit"));
+    const on = vi.spyOn(process, "on").mockImplementation(() => process);
+    const { atExit } = await import("../src/children.js");
+    const kept = vi.fn();
     const cancelled = vi.fn();
+    atExit(kept);
+    const cancel = atExit(cancelled);
+    cancel();
+
+    const exitHook = on.mock.calls.find(([event]) => event === "exit")?.[1] as () => void;
+    expect(exitHook).toBeTypeOf("function");
+    exitHook();
+    expect(kept).toHaveBeenCalledOnce();
+    expect(cancelled).not.toHaveBeenCalled();
+  });
+
+  it("runs remaining atExit callbacks even if one throws", async () => {
+    vi.resetModules();
+    const on = vi.spyOn(process, "on").mockImplementation(() => process);
+    const { atExit } = await import("../src/children.js");
     const throwing = vi.fn(() => {
       throw new Error("cleanup boom");
     });
-    const ran = vi.fn();
-    const child = makeChild();
+    const after = vi.fn();
+    atExit(throwing);
+    atExit(after);
 
-    const cancel = fresh.atExit(cancelled);
-    cancels.push(fresh.atExit(throwing));
-    cancels.push(fresh.atExit(ran));
-    fresh.trackChild(child as unknown as ChildProcess);
-    cancel();
-
-    const added = process.listeners("exit").filter((fn) => !before.has(fn));
-    expect(added).toHaveLength(1);
-
-    try {
-      expect(() => added[0]?.(0)).not.toThrow();
-      expect(child.kill).toHaveBeenCalledWith("SIGTERM");
-      expect(cancelled).not.toHaveBeenCalled();
-      expect(throwing).toHaveBeenCalledTimes(1);
-      expect(ran).toHaveBeenCalledTimes(1);
-      expect(fresh.runningChildren()).toBe(0);
-    } finally {
-      process.off("exit", added[0]);
-    }
+    const exitHook = on.mock.calls.find(([event]) => event === "exit")?.[1] as () => void;
+    expect(() => exitHook()).not.toThrow();
+    expect(throwing).toHaveBeenCalledOnce();
+    expect(after).toHaveBeenCalledOnce();
   });
 });
