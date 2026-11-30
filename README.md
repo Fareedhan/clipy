@@ -104,7 +104,9 @@ clipy context import "https://www.youtube.com/watch?v=<id>"
 ```
 
 The last line writes a folder with `recording.arec`. Hand that file to any
-agent that reads files, or attach it in ChatGPT, Claude or Gemini.
+agent that reads files, or attach it in ChatGPT, Claude or Gemini. Gemini CLI
+users can install the same `/watch` command directly:
+[plugins/gemini-watch](plugins/gemini-watch/README.md).
 
 ## How it works
 
@@ -344,6 +346,7 @@ see how `planMoments` is called.
 | `plugins/watch` | The Claude Code plugin that lets an agent watch any video. |
 | `plugins/record` | The Claude Code plugin that records your Mac or Windows screen so you can show an agent what you mean. |
 | `plugins/clipy-record` | The Record with Clipy button above the prompt in Claude Code. |
+| `plugins/gemini-watch` | The Gemini CLI extension with the same `/watch` command, generated from the Claude watch skill. |
 
 ## Where your data goes
 
