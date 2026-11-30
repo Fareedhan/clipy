@@ -315,6 +315,28 @@ describe("transcription presets", () => {
     expect(error.stack ?? "").not.toContain(secret);
   });
 
+  it("rejects non-HTTP(S) CLIPY_TRANSCRIBE_BASE_URL values without leaking secrets", () => {
+    for (const badUrl of ["not-a-url", "127.0.0.1:8000/v1", "ftp://127.0.0.1:8000/v1", "file:///tmp/socket"]) {
+      const error = errorOf(() =>
+        loadConfig({
+          ...env,
+          CLIPY_TRANSCRIBE: "openai-compatible",
+          CLIPY_TRANSCRIBE_BASE_URL: badUrl,
+          CLIPY_TRANSCRIBE_API_KEY: "sk-secret-123",
+          CLIPY_TRANSCRIBE_MODEL: "whisper-1",
+        }),
+      );
+      expect(error.message, badUrl).toContain("http:// or https:// URL");
+      expect(error.message, badUrl).toContain("CLIPY_TRANSCRIBE_BASE_URL");
+      expect(error.message, badUrl).toContain(file);
+      expect(error.message, badUrl).not.toContain("sk-secret-123");
+      expect(error.stack ?? "", badUrl).not.toContain("sk-secret-123");
+    }
+    expect(explainConfig({ ...env, CLIPY_TRANSCRIBE_BASE_URL: "not-a-url" }).transcription.baseUrl).toBe(
+      "env:CLIPY_TRANSCRIBE_BASE_URL",
+    );
+  });
+
   it("picks the multilingual local model", () => {
     saveConfig({ transcription: { kind: "local", model: "multilingual" } }, env);
     expect(loadConfig(env).transcription).toEqual({ kind: "local", model: "multilingual" });
