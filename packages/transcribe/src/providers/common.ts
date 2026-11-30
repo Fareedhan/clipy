@@ -96,7 +96,16 @@ export async function piecesWithoutSpeech(input: AudioInput, plan: ChunkPlan[], 
   if (!spans) return new Set();
   const quiet = spans;
   return new Set(
-    plan.filter((p) => speechSecIn(quiet, p.extractStartSec, p.extractStartSec + p.extractDurSec) < MIN_SPEECH_SEC).map((p) => p.index),
+    plan
+      .filter((p) => {
+        // Measure speech in the piece's own core, not its overlap: a core that
+        // is silence is skipped even when speech sits in the overlap, which the
+        // neighbouring piece owns.
+        const coreStart = Math.max(p.keepStartSec, p.extractStartSec);
+        const coreEnd = Math.min(p.keepEndSec, p.extractStartSec + p.extractDurSec);
+        return coreEnd <= coreStart || speechSecIn(quiet, coreStart, coreEnd) < MIN_SPEECH_SEC;
+      })
+      .map((p) => p.index),
   );
 }
 
