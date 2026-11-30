@@ -142,14 +142,19 @@ export function configSchemaJson(): string {
   });
   return `${JSON.stringify(schema, null, 2)}\n`;
 }
+/** How many problems `describeIssues` spells out before summarising the rest. */
+const MAX_LISTED_ISSUES = 5;
 
 /**
  * One line per problem, naming the field. Zod issues here never carry the
- * input value, so a key in the file cannot end up in the message.
+ * input value, so a key in the file cannot end up in the message. Past
+ * `MAX_LISTED_ISSUES` it says how many more there are, so fixing the listed
+ * ones is not mistaken for fixing the file.
  */
 export function describeIssues(error: z.ZodError): string {
-  return error.issues
-    .slice(0, 5)
+  const hidden = error.issues.length - MAX_LISTED_ISSUES;
+  const listed = error.issues
+    .slice(0, MAX_LISTED_ISSUES)
     .map((issue) => {
       const path = issue.path.map(String);
       let message = issue.message;
@@ -161,4 +166,6 @@ export function describeIssues(error: z.ZodError): string {
       return path.length ? `${field}: ${message}` : `${field} must contain a JSON object`;
     })
     .join("; ");
+  if (hidden <= 0) return listed;
+  return `${listed}; and ${hidden} more ${hidden === 1 ? "problem" : "problems"}`;
 }
