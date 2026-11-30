@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useLocale, useTranslations } from "use-intl";
 import { ClipyWordmark } from "../components/ClipyWordmark";
 import { Icon } from "../components/recorder/ui";
+import { followSystemLook } from "../lib/recorderLook";
 import {
   findTranscriptMatches,
   groupTranscriptLines,
@@ -63,7 +64,7 @@ function renderHighlightedText(
         className={
           isCurrent
             ? "rounded bg-[#f59e0b] px-0.5 text-[#111827]"
-            : "rounded bg-[#fde68a] px-0.5 text-inherit"
+            : "rounded bg-[#fde68a] px-0.5 text-[#111827]"
         }
       >
         {text.slice(match.start, match.end)}
@@ -110,6 +111,8 @@ export default function Viewer() {
   const pauseAutoScrollUntilRef = useRef<number>(0);
 
   const PAUSE_DURATION_MS = 3500;
+
+  useEffect(() => followSystemLook(), []);
 
   const handleUserScrollIntent = useCallback(() => {
     pauseAutoScrollUntilRef.current = Date.now() + PAUSE_DURATION_MS;
@@ -461,7 +464,7 @@ export default function Viewer() {
           </p>
         </div>
         {recording.stage !== "ready" && (
-          <span className="rounded-full bg-note px-3 py-1 text-[12px] font-medium text-[#6a5300]">
+          <span className="rounded-full bg-note px-3 py-1 text-[12px] font-medium text-note-ink">
             {recording.stage === "failed" ? t("processingFailed") : t("preparing")}
           </span>
         )}
@@ -484,7 +487,7 @@ export default function Viewer() {
             aria-expanded={shortcutsOpen}
             aria-haspopup="dialog"
             title={t("shortcuts.buttonLabel")}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-row text-[14px] font-bold hover:bg-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2f5fd0]"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-row text-[14px] font-bold hover:bg-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sheet-link"
           >
             ?
           </button>
@@ -520,7 +523,7 @@ export default function Viewer() {
       </header>
 
       {openedAutomatically && autoOpen !== "dismissed" && (
-        <div className="flex items-center gap-3 border-b border-subtle bg-note px-6 py-2 text-[12px] text-[#6a5300]">
+        <div className="flex items-center gap-3 border-b border-subtle bg-note px-6 py-2 text-[12px] text-note-ink">
           <p className="min-w-0 flex-1">
             {autoOpen === "off"
               ? t("autoOff")
@@ -530,7 +533,7 @@ export default function Viewer() {
             <button
               type="button"
               onClick={() => setAutoOpen("dismissed")}
-              className="shrink-0 rounded-full px-3 py-1 font-semibold hover:bg-[#f2e3b0]"
+              className="shrink-0 rounded-full px-3 py-1 font-semibold hover:bg-note-hover"
             >
               {t("gotIt")}
             </button>
@@ -539,7 +542,7 @@ export default function Viewer() {
               type="button"
               onClick={() => void stopOpening()}
               disabled={autoOpen === "turningOff"}
-              className="shrink-0 rounded-full px-3 py-1 font-semibold hover:bg-[#f2e3b0] disabled:opacity-50"
+              className="shrink-0 rounded-full px-3 py-1 font-semibold hover:bg-note-hover disabled:opacity-50"
             >
               {t("dontOpen")}
             </button>
@@ -581,11 +584,11 @@ export default function Viewer() {
                     type="button"
                     data-viewer-seek="true"
                     onClick={() => seek(frame.timestampMs)}
-                    className="flex w-full gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-row focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2f5fd0]"
+                    className="flex w-full gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-row focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sheet-link"
                   >
                     <img src={convertFileSrc(frame.path)} alt="" className="h-14 w-24 shrink-0 rounded-lg bg-row object-cover" />
                     <span className="min-w-0">
-                      <span className="block text-[12px] font-semibold text-[#2f5fd0]">{clock(frame.timestampMs)}</span>
+                      <span className="block text-[12px] font-semibold text-sheet-link">{clock(frame.timestampMs)}</span>
                       <span className="line-clamp-2 text-[13px] leading-snug text-ink-text">{frame.reason}</span>
                     </span>
                   </button>
@@ -611,7 +614,7 @@ export default function Viewer() {
               <p className="text-[13px] text-ink-secondary">{recording.stage === "ready" ? t("noSpeech") : t("transcribing")}</p>
             ) : (
               <>
-                <div className="mb-3 flex items-center gap-1.5 rounded-lg border border-subtle bg-row/60 px-2.5 py-1.5 focus-within:border-[#2f5fd0]">
+                <div className="mb-3 flex items-center gap-1.5 rounded-lg border border-subtle bg-row/60 px-2.5 py-1.5 focus-within:border-sheet-link">
                   <input
                     type="search"
                     value={searchQuery}
@@ -687,11 +690,11 @@ export default function Viewer() {
                       type="button"
                       data-viewer-seek="true"
                       onClick={() => seek(line.startMs)}
-                      className={`flex w-full gap-3 rounded-lg px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2f5fd0] ${
-                        index === activeLine ? "bg-[#e9effc]" : "hover:bg-row"
+                      className={`flex w-full gap-3 rounded-lg px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sheet-link ${
+                        index === activeLine ? "bg-sheet-link-soft" : "hover:bg-row"
                       }`}
                     >
-                      <span className="w-11 shrink-0 pt-px text-[12px] font-semibold tabular-nums text-[#2f5fd0]">{clock(line.startMs)}</span>
+                      <span className="w-11 shrink-0 pt-px text-[12px] font-semibold tabular-nums text-sheet-link">{clock(line.startMs)}</span>
                       <span className="text-[13px] leading-snug text-ink-text">
                         {renderHighlightedText(line.text, matchesByLine.get(index), currentMatchIndex)}
                       </span>
