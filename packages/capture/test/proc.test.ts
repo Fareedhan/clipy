@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ffmpegPath, ffprobePath, findExecutable } from "../src/proc.js";
+import { createRunner, ffmpegPath, ffprobePath, findExecutable } from "../src/proc.js";
 
 const tempDirs: string[] = [];
 
@@ -173,5 +173,23 @@ describe("ffprobePath", () => {
     const ffprobe = stub(dir, "ffprobe");
     expect(ffprobePath("linux", { PATH: dir })).toBe(ffprobe);
     expect(ffprobePath("linux", { PATH: tempDir() })).toBeNull();
+  });
+});
+
+describe("createRunner", () => {
+  it.skipIf(process.platform === "win32")("returns null status on timeout and keeps numeric status on normal non-zero exit", async () => {
+    const dir = tempDir();
+    const hung = join(dir, "hung");
+    writeFileSync(hung, "#!/bin/sh\nexec sleep 10\n");
+    chmodSync(hung, 0o755);
+
+    expect((await createRunner(50)(hung, [])).status).toBeNull();
+    expect((await createRunner(1000)(join(dir, "missing"), [])).status).toBeNull();
+
+    const fail = join(dir, "fail");
+    writeFileSync(fail, "#!/bin/sh\necho err >&2\nexit 1\n");
+    chmodSync(fail, 0o755);
+
+    expect(await createRunner(1000)(fail, [])).toEqual({ status: 1, stdout: "", stderr: "err\n" });
   });
 });
