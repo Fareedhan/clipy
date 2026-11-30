@@ -239,7 +239,8 @@ fn deepgram_posts_wav_and_reads_utterances_or_words() {
             )
         }
     });
-    let pcm = audio(2.0, &[]);
+    // Long enough for every word below: segments are clamped to the audio.
+    let pcm = audio(3.0, &[]);
     let config = ProviderConfig::Deepgram {
         api_key: KEY.into(),
         model: None,
@@ -256,13 +257,71 @@ fn deepgram_posts_wav_and_reads_utterances_or_words() {
         Some(format!("Token {KEY}").as_str())
     );
     assert_eq!(r.header("content-type"), Some("audio/wav"));
-    assert_eq!(r.body.len(), 44 + 2 * 32_000);
+    assert_eq!(r.body.len(), 44 + 3 * 32_000);
     assert_eq!(&r.body[..4], b"RIFF");
 
     use_words.store(1, Ordering::SeqCst);
     let t = transcribe_with_provider(&pcm, &config, &CancelToken::new()).unwrap();
     let texts: Vec<&str> = t.segments.iter().map(|s| s.text.as_str()).collect();
     assert_eq!(texts, vec!["Hello", "again"]);
+}
+
+#[test]
+fn whole_file_providers_keep_segments_inside_the_recording() {
+    // A 4 s recording; each provider answers with times before 0 and past the end.
+    let server = TestServer::start(|r| {
+        if r.url.starts_with("/v1/listen") {
+            Reply::json(
+                200,
+                json!({ "results": {
+                    "utterances": [
+                        { "start": -0.2, "end": 1.0, "transcript": "early" },
+                        { "start": 1.0, "end": 99.0, "transcript": "long tail" },
+                        { "start": 30.0, "end": 30.0, "transcript": "Thank you." }
+                    ],
+                    "channels": [{ "alternatives": [{ "transcript": "x" }] }]
+                }}),
+            )
+        } else {
+            Reply::json(
+                200,
+                json!({ "language_code": "en", "words": [
+                    { "type": "word", "text": "hi", "start": 0.1, "end": 0.5 },
+                    { "type": "word", "text": "there.", "start": 0.6, "end": 50.0 }
+                ]}),
+            )
+        }
+    });
+    let pcm = audio(4.0, &[]);
+    let configs = [
+        ProviderConfig::Deepgram {
+            api_key: KEY.into(),
+            model: None,
+            base_url: Some(server.base()),
+        },
+        ProviderConfig::ElevenLabs {
+            api_key: KEY.into(),
+            model: None,
+            base_url: Some(server.base()),
+        },
+    ];
+    for config in &configs {
+        let t = transcribe_with_provider(&pcm, config, &CancelToken::new()).unwrap();
+        assert!(!t.segments.is_empty(), "{}", t.engine);
+        for s in &t.segments {
+            assert!(
+                s.end_ms <= 4000 && s.start_ms <= s.end_ms,
+                "{}: {:?}",
+                t.engine,
+                s
+            );
+        }
+        assert!(
+            t.segments.iter().all(|s| s.text != "Thank you."),
+            "{}",
+            t.engine
+        );
+    }
 }
 
 #[test]

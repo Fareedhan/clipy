@@ -179,12 +179,28 @@ pub struct PieceResult {
 /// Put every piece's segments on the recording's timeline, keep each segment
 /// only from the piece whose core holds its centre (so overlap is never
 /// transcribed twice), then sort and nudge so segments never overlap.
+///
+/// Providers sometimes answer with times outside the audio they were sent (a
+/// start just below 0, or an end past the last sample). Each segment is
+/// clamped to its piece's audio, and to the recording's start, and a segment
+/// that lies wholly outside that audio, zero-length ones included, is dropped.
 pub fn merge_pieces(pieces: &[PieceResult]) -> Vec<Segment> {
     let mut kept: Vec<(f64, f64, String)> = Vec::new();
     for PieceResult { plan, segments } in pieces {
+        let audio_start = plan.extract_start_sec.max(0.0);
+        let audio_end = plan.extract_start_sec + plan.extract_dur_sec;
+        let clamp = |t: f64| t.max(audio_start).min(audio_end);
         for s in segments {
-            let start = s.start + plan.extract_start_sec;
-            let end = s.end.max(s.start) + plan.extract_start_sec;
+            let raw_start = s.start + plan.extract_start_sec;
+            let raw_end = s.end.max(s.start) + plan.extract_start_sec;
+            if raw_end < audio_start || raw_start > audio_end {
+                continue;
+            }
+            let start = clamp(raw_start);
+            let end = clamp(raw_end);
+            if end <= start && raw_end > raw_start {
+                continue;
+            }
             let centre = (start + end) / 2.0;
             if centre < plan.keep_start_sec || centre >= plan.keep_end_sec {
                 continue;
@@ -303,11 +319,16 @@ pub fn tokens_in_core(
 
 /// Segments that are already on the recording's timeline (seconds) as sorted, non-overlapping ms segments.
 pub fn to_timeline(segments: Vec<RelativeSegment>) -> Vec<Segment> {
+    to_timeline_within(segments, f64::INFINITY)
+}
+
+/// As `to_timeline`, kept inside a recording of `total_sec` seconds.
+pub fn to_timeline_within(segments: Vec<RelativeSegment>, total_sec: f64) -> Vec<Segment> {
     merge_pieces(&[PieceResult {
         plan: ChunkPlan {
             index: 0,
             extract_start_sec: 0.0,
-            extract_dur_sec: f64::INFINITY,
+            extract_dur_sec: total_sec,
             keep_start_sec: f64::NEG_INFINITY,
             keep_end_sec: f64::INFINITY,
             hard_cut: false,
@@ -627,5 +648,84 @@ mod tests {
         let g = group_words_into_segments(&words, " ");
         let texts: Vec<_> = g.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(texts, vec!["This is fine.", "Then,", "later"]);
+    }
+
+    fn rel(start: f64, end: f64, text: &str) -> RelativeSegment {
+        RelativeSegment {
+            start,
+            end,
+            text: text.into(),
+        }
+    }
+
+    fn whole(total: f64) -> ChunkPlan {
+        ChunkPlan {
+            index: 0,
+            extract_start_sec: 0.0,
+            extract_dur_sec: total,
+            keep_start_sec: f64::NEG_INFINITY,
+            keep_end_sec: f64::INFINITY,
+            hard_cut: false,
+        }
+    }
+
+    #[test]
+    fn merge_clamps_segments_to_the_audio_each_piece_was_given() {
+        let m = merge_pieces(&[PieceResult {
+            plan: whole(4.0),
+            segments: vec![
+                rel(-0.2, 1.0, "before zero"),
+                rel(3.5, 30.0, "past the end"),
+            ],
+        }]);
+        let times: Vec<_> = m.iter().map(|s| (s.start_ms, s.end_ms)).collect();
+        assert_eq!(times, vec![(0, 1000), (3500, 4000)]);
+    }
+
+    #[test]
+    fn merge_drops_segments_wholly_outside_the_audio_zero_length_included() {
+        let m = merge_pieces(&[PieceResult {
+            plan: whole(4.0),
+            segments: vec![
+                rel(-3.0, -1.0, "before"),
+                rel(-1.0, -1.0, "point before"),
+                rel(1.0, 2.0, "inside"),
+                rel(11.0, 12.0, "after"),
+                rel(30.0, 30.0, "Thank you."),
+                rel(31.0, 30.0, "reversed"),
+            ],
+        }]);
+        let texts: Vec<_> = m.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, vec!["inside"]);
+    }
+
+    #[test]
+    fn merge_keeps_zero_length_segments_inside_the_audio_and_at_its_edges() {
+        let m = merge_pieces(&[PieceResult {
+            plan: whole(4.0),
+            segments: vec![
+                rel(0.0, 0.0, "at the start"),
+                rel(2.0, 2.0, "inside"),
+                rel(4.0, 4.0, "at the end"),
+            ],
+        }]);
+        let texts: Vec<_> = m.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, vec!["at the start", "inside", "at the end"]);
+    }
+
+    #[test]
+    fn to_timeline_within_stays_inside_the_recording() {
+        let segs = vec![rel(-0.25, 1.0, "a"), rel(4.0, 5.5, "b"), rel(6.0, 7.0, "c")];
+        let times: Vec<_> = to_timeline_within(segs.clone(), 5.0)
+            .iter()
+            .map(|s| (s.start_ms, s.end_ms))
+            .collect();
+        assert_eq!(times, vec![(0, 1000), (4000, 5000)]);
+        // Unbounded, only the start of the recording applies.
+        let times: Vec<_> = to_timeline(segs)
+            .iter()
+            .map(|s| (s.start_ms, s.end_ms))
+            .collect();
+        assert_eq!(times, vec![(0, 1000), (4000, 5500), (6000, 7000)]);
     }
 }
