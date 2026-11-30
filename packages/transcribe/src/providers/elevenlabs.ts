@@ -58,7 +58,7 @@ export async function transcribeElevenLabs(
   }
   const segments =
     words.length > 0
-      ? groupWordsForLanguage(words, parsed.data.language_code, parsed.data.text)
+      ? groupWordsForLanguage(words, config.language || parsed.data.language_code, parsed.data.text)
       : wholePieceSegment(parsed.data.text ?? "", input.info.durationSec);
   input.onProgress?.(1);
   return {
