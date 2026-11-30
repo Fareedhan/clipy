@@ -188,6 +188,34 @@ describe("chatJSON", () => {
     },
   );
 
+  it("releases the connection of an error answer instead of leaving its body unread", async () => {
+    // A proxy or gateway that sends the status and headers of a 503 but keeps
+    // the body open. The planner retries a 503, so an error body left unread
+    // keeps one connection open per failed attempt.
+    let connectionClosed!: () => void;
+    const closed = new Promise<void>((resolve) => {
+      connectionClosed = resolve;
+    });
+    const server = await createMockServer((req, res) => {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.write('{"error":');
+      req.socket.on("close", () => connectionClosed());
+    });
+
+    const provider: ModelProvider = { baseUrl: server.baseUrl, model: "test-model" };
+    await expect(withModelProvider(provider, () => chatJSON(defaultOpts))).rejects.toMatchObject({
+      name: "LLMError",
+      upstreamStatus: 503,
+      transient: true,
+    });
+
+    const outcome = await Promise.race([
+      closed.then(() => "closed"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("still open"), 1000)),
+    ]);
+    expect(outcome).toBe("closed");
+  });
+
   it("refuses a 302 redirect rather than following it", async () => {
     let followedRedirect = false;
     const server = await createMockServer((req, res) => {

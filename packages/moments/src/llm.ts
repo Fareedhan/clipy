@@ -181,6 +181,7 @@ export async function chatJSON<T = unknown>(opts: ChatOptions): Promise<{ parsed
   }
   if (!res.ok) {
     // The body can echo the transcript, so it is not included in the message.
+    // Cancel it, so an error body that is still open does not keep the connection open.
     await res.body?.cancel().catch(() => undefined);
     throw new LLMError({
       message: `Model provider returned HTTP ${res.status}`,
