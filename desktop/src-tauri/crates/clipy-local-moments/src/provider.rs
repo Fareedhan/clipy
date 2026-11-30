@@ -365,28 +365,33 @@ fn user_content(input: &Input, cursor_context: &Json) -> String {
         .to_json_string()
 }
 
-fn request_body(model: &str, content: &str) -> String {
+/// The chat completions request. `reasoning` is the form OpenAI's reasoning
+/// models accept: `max_completion_tokens` instead of `max_tokens`, and no
+/// temperature (they take only the default).
+fn request_body(model: &str, content: &str, reasoning: bool) -> String {
     let message = |role: &str, text: &str| {
         Json::obj()
             .with("role", Json::Str(role.into()))
             .with("content", Json::Str(text.into()))
     };
-    Json::obj()
-        .with("model", Json::Str(model.into()))
-        .with(
-            "messages",
-            Json::Arr(vec![
-                message("system", SYSTEM_PROMPT),
-                message("user", content),
-            ]),
-        )
-        .with("temperature", Json::Num(0.0))
-        .with("max_tokens", Json::Num(4096.0))
-        .with(
-            "response_format",
-            Json::obj().with("type", Json::Str("json_object".into())),
-        )
-        .to_json_string()
+    let body = Json::obj().with("model", Json::Str(model.into())).with(
+        "messages",
+        Json::Arr(vec![
+            message("system", SYSTEM_PROMPT),
+            message("user", content),
+        ]),
+    );
+    let body = if reasoning {
+        body.with("max_completion_tokens", Json::Num(4096.0))
+    } else {
+        body.with("temperature", Json::Num(0.0))
+            .with("max_tokens", Json::Num(4096.0))
+    };
+    body.with(
+        "response_format",
+        Json::obj().with("type", Json::Str("json_object".into())),
+    )
+    .to_json_string()
 }
 
 fn headers(config: &ProviderConfig) -> Result<HeaderMap, PlannerError> {
@@ -423,14 +428,24 @@ async fn spoken_cues(
     }
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
     let headers = headers(config)?;
-    let body = request_body(&config.model, content);
+    let mut reasoning = false;
+    let mut body = request_body(&config.model, content, reasoning);
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| PlannerError::InvalidConfig("could not start an HTTP client".into()))?;
     let mut attempt = 1;
     loop {
-        let result = match one_attempt(&client, &url, &headers, &body, config.attempt_timeout).await
+        let mut rejects_sampling_params = false;
+        let result = match one_attempt(
+            &client,
+            &url,
+            &headers,
+            &body,
+            config.attempt_timeout,
+            &mut rejects_sampling_params,
+        )
+        .await
         {
             Ok(value) => parse_spoken_cues(&value, duration_ms),
             Err(e) => Err(e),
@@ -438,6 +453,13 @@ async fn spoken_cues(
         match result {
             Ok(cues) => return Ok(cues),
             Err(error) => {
+                if rejects_sampling_params && !reasoning {
+                    // A reasoning model: the same request in the form it
+                    // accepts, at once and once, without using up an attempt.
+                    reasoning = true;
+                    body = request_body(&config.model, content, reasoning);
+                    continue;
+                }
                 if attempt >= ATTEMPTS || !error.is_retryable() {
                     return Err(error);
                 }
@@ -477,6 +499,7 @@ async fn one_attempt(
     headers: &HeaderMap,
     body: &str,
     timeout: Duration,
+    rejects_sampling_params: &mut bool,
 ) -> Result<Value, PlannerError> {
     let mut response = client
         .post(url)
@@ -491,7 +514,12 @@ async fn one_attempt(
         return Err(PlannerError::Redirect { status });
     }
     if !response.status().is_success() {
-        // The body can echo the transcript, so it is not read.
+        // The body can echo the transcript, so it never goes into the error.
+        // A 400 is read only to tell whether a reasoning model refused
+        // max_tokens or the temperature.
+        if status == 400 {
+            *rejects_sampling_params = names_sampling_params(&mut response).await;
+        }
         return Err(PlannerError::Http {
             status,
             transient: status == 408 || status == 429 || status >= 500,
@@ -523,6 +551,34 @@ async fn one_attempt(
         _ => return Err(PlannerError::Unparseable { status }),
     };
     serde_json::from_str(strip_code_fence(text)).map_err(|_| PlannerError::Unparseable { status })
+}
+
+/// Largest 400 body read to classify it.
+const MAX_ERROR_BYTES: usize = 64 * 1024;
+
+/// Does a 400's error name `max_tokens` or `temperature`? OpenAI's reasoning
+/// models (the o-series and GPT-5) refuse both; which models those are is
+/// only known from the answer. Only the error's `param` and `message` are
+/// looked at, to decide, and nothing from the body is kept.
+async fn names_sampling_params(response: &mut reqwest::Response) -> bool {
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if bytes.len() + chunk.len() > MAX_ERROR_BYTES {
+            return false;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let Ok(body) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    let error = &body["error"];
+    [&error["param"], &error["message"]]
+        .iter()
+        .filter_map(|v| v.as_str())
+        .any(|text| {
+            text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .any(|word| word == "max_tokens" || word == "temperature")
+        })
 }
 
 /// The JSON inside a ```json fence, or the text itself.

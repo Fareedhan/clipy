@@ -157,6 +157,81 @@ async fn does_not_retry_configuration_errors() {
     }
 }
 
+/// A 400 the way OpenAI words it when a reasoning model refuses `param`.
+fn refuses(param: &str) -> Reply {
+    let message = match param {
+        "max_tokens" => "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+        "temperature" => "Unsupported value: 'temperature' does not support 0 with this model. Only the default (1) value is supported.",
+        _ => "Invalid 'messages'.",
+    };
+    let body = serde_json::json!({"error": {"message": message, "type": "invalid_request_error", "param": param}});
+    Reply::json(400, body.to_string())
+}
+
+#[tokio::test]
+async fn retries_reasoning_models_with_max_completion_tokens() {
+    for param in ["max_tokens", "temperature"] {
+        let server = serve(move |n| match n {
+            0 => refuses(param),
+            _ => Reply::completion(GOOD),
+        })
+        .await;
+        let plan = plan_with_provider(&input(), &config(&server.base_url))
+            .await
+            .unwrap();
+        assert_eq!(plan.planner, Planner::RulesAndModel, "{param}");
+        let seen = server.requests();
+        assert_eq!(seen.len(), 2, "{param}");
+        let mut first: Value = serde_json::from_str(&seen[0].body).unwrap();
+        let mut second: Value = serde_json::from_str(&seen[1].body).unwrap();
+        assert_eq!(second["max_completion_tokens"], 4096, "{param}");
+        assert!(second.get("max_tokens").is_none(), "{param}");
+        assert!(second.get("temperature").is_none(), "{param}");
+        // Nothing else in the request changes.
+        let first = first.as_object_mut().unwrap();
+        first.remove("max_tokens");
+        first.remove("temperature");
+        second
+            .as_object_mut()
+            .unwrap()
+            .remove("max_completion_tokens");
+        assert_eq!(Value::Object(first.clone()), second, "{param}");
+    }
+}
+
+#[tokio::test]
+async fn switches_to_the_reasoning_form_only_once() {
+    let server = serve(|_| refuses("max_tokens")).await;
+    let error = plan_with_provider(&input(), &config(&server.base_url))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        PlannerError::Http {
+            status: 400,
+            transient: false
+        }
+    );
+    assert_eq!(server.requests().len(), 2);
+    assert_safe(&error);
+}
+
+#[tokio::test]
+async fn does_not_retry_a_400_about_something_else() {
+    let server = serve(|_| refuses("messages")).await;
+    let error = plan_with_provider(&input(), &config(&server.base_url))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        PlannerError::Http {
+            status: 400,
+            transient: false
+        }
+    );
+    assert_eq!(server.requests().len(), 1);
+}
+
 #[tokio::test]
 async fn retries_invalid_output_then_reports_it() {
     let server = serve(|n| match n {
