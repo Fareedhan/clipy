@@ -3,7 +3,7 @@ import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 import type { ChildProcess } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { parseSampleLine, samplesToEvents, startPointerSampler, type PointerSample } from "../src/sidecar.js";
+import { parseSampleLine, pointerGapWarning, POINTER_GAP_LIMIT_MS, samplesToEvents, startPointerSampler, type PointerSample } from "../src/sidecar.js";
 import { encodePowerShell, LINUX_POINTER_SCRIPT, MAC_POINTER_SCRIPT, windowsPointerScript } from "../src/scripts.js";
 
 const helper = vi.hoisted(() => ({
@@ -219,6 +219,31 @@ describe("samplesToEvents", () => {
         else if (firstDown) expect(firstDown.time_ms).toBeGreaterThanOrEqual(released.t - T0);
       }
     }
+  });
+});
+
+describe("pointerGapWarning", () => {
+  const end = T0 + 10_000;
+
+  it("says nothing when the samples reach the end of the recording", () => {
+    expect(pointerGapWarning([s(0, 1, 1), s(9_950, 1, 1)], end)).toBeNull();
+    // Samples taken while ffmpeg was closing the file.
+    expect(pointerGapWarning([s(0, 1, 1), s(10_400, 1, 1)], end)).toBeNull();
+    expect(pointerGapWarning([s(10_000 - POINTER_GAP_LIMIT_MS, 1, 1)], end)).toBeNull();
+  });
+
+  it("says how long before the end the samples stopped", () => {
+    expect(pointerGapWarning([s(0, 1, 1), s(4_000, 2, 2)], end)).toBe(
+      "pointer positions stopped 6s before the recording ended; later moves and clicks are missing",
+    );
+  });
+
+  it("goes by the latest sample, not the last one in the list", () => {
+    expect(pointerGapWarning([s(9_950, 1, 1), s(50, 1, 1)], end)).toBeNull();
+  });
+
+  it("leaves a recording with no samples to the sampler's own warning", () => {
+    expect(pointerGapWarning([], end)).toBeNull();
   });
 });
 

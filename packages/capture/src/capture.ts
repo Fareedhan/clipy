@@ -25,7 +25,7 @@ import {
   type VideoInput,
 } from "./ffmpegArgs.js";
 import { currentPlatform, ffmpegPath, ffprobePath, realRunner, sleep, type Runner } from "./proc.js";
-import { samplesToEvents, startPointerSampler, type PointerSampler } from "./sidecar.js";
+import { pointerGapWarning, samplesToEvents, startPointerSampler, type PointerSampler } from "./sidecar.js";
 import {
   avfoundationScreens,
   deviceIndexFor,
@@ -511,6 +511,8 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
       warnings.push("ffprobe was unavailable; the duration comes from the wall clock");
     }
     const interactions = samplesToEvents(samples, l.startedAt, l.startedAt + durationMs);
+    const pointerGap = pointerGapWarning(samples, l.startedAt + durationMs);
+    if (pointerGap) warnings.push(pointerGap);
     let geometry: CaptureGeometry | null = resolved.geometry ? { ...resolved.geometry } : null;
     if (!geometry && platform !== "darwin" && info?.width && info.height) {
       geometry = { x: 0, y: 0, width: info.width, height: info.height };
