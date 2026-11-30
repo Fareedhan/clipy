@@ -50,7 +50,7 @@ pub(crate) fn transcribe(
     let target_sec = 600f64.min((max_sec * 0.8).floor());
     let url = join_url(base_url, "audio/transcriptions");
     let http = client()?;
-    let (segments, language) = run_in_pieces(input, target_sec, max_sec, |wav, dur_sec| {
+    let (segments, language, gaps) = run_in_pieces(input, target_sec, max_sec, |wav, dur_sec| {
         let form = Form::new()
             .part(
                 "file",
@@ -87,6 +87,6 @@ pub(crate) fn transcribe(
         segments,
         engine: engine_name(PROVIDER, Some(model)),
         language,
-        gaps: Vec::new(),
+        gaps,
     })
 }
