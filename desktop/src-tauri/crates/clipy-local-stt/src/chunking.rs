@@ -345,9 +345,20 @@ pub struct TimedWord {
     pub text: String,
 }
 
+/// Closing quotes and brackets that may follow a sentence end, and the
+/// sentence ends themselves: the same sets as `SENTENCE_END` in
+/// packages/transcribe/src/chunking.ts (ASCII, curly and CJK quotes, the
+/// ellipsis and the full-width marks).
+const SENTENCE_CLOSERS: [char; 10] = [
+    '"', '\'', '\u{2019}', '\u{201D}', ')', ']', '}', '\u{300D}', '\u{300F}', '\u{FF09}',
+];
+const SENTENCE_ENDS: [char; 7] = [
+    '.', '!', '?', '\u{2026}', '\u{3002}', '\u{FF01}', '\u{FF1F}',
+];
+
 fn ends_sentence(s: &str) -> bool {
-    let t = s.trim_end_matches(['"', '\'', ')', ']']);
-    t.ends_with(['.', '!', '?', '\u{3002}', '\u{FF01}', '\u{FF1F}'])
+    s.trim_end_matches(SENTENCE_CLOSERS)
+        .ends_with(SENTENCE_ENDS)
 }
 
 fn tidy_punctuation(s: &str) -> String {
@@ -727,5 +738,51 @@ mod tests {
             .map(|s| (s.start_ms, s.end_ms))
             .collect();
         assert_eq!(times, vec![(0, 1000), (4000, 5500), (6000, 7000)]);
+    }
+
+    /// The same sentence ends as `groupWordsIntoSegments` in
+    /// packages/transcribe (its test "breaks after viewer-supported sentence
+    /// ending"), so the desktop app and the CLI cut a transcript alike.
+    #[test]
+    fn words_break_after_every_sentence_end_the_ts_grouper_knows() {
+        let ends = [
+            "done.",
+            "done!",
+            "done?",
+            "終わり。",
+            "終わり！",
+            "終わり？",
+            "wait…",
+            "done.\u{201D}",
+            "done.\u{2019}",
+            "done.\"",
+            "done.)",
+            "done.]",
+            "done.}",
+            "「終わり。」",
+            "『終わり。』",
+            "（終わり。）",
+        ];
+        let missed: Vec<&str> = ends
+            .into_iter()
+            .filter(|text| {
+                let words = vec![
+                    TimedWord {
+                        start: 0.0,
+                        end: 3.0,
+                        text: (*text).into(),
+                    },
+                    TimedWord {
+                        start: 3.1,
+                        end: 3.5,
+                        text: "Next".into(),
+                    },
+                ];
+                let g = group_words_into_segments(&words, " ");
+                let texts: Vec<_> = g.iter().map(|s| s.text.as_str()).collect();
+                texts != vec![*text, "Next"]
+            })
+            .collect();
+        assert!(missed.is_empty(), "no segment break after {missed:?}");
     }
 }
