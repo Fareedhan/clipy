@@ -516,6 +516,7 @@
     "clear": "Clear",
     "startStop": "Start / stop",
     "worksAnywhere": "Works anywhere",
+    "unavailable": "This shortcut isn't available. Pick another key.",
     "talk": {
       "label": "Show",
       "hint": "Words and recording",
