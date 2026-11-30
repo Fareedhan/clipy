@@ -23,6 +23,7 @@ import {
   parseWindowProps,
   parseXdpyinfoSize,
   parseXrandrMonitors,
+  pickAvfoundationMicrophone,
   primaryFirst,
   deviceIndexFor,
 } from "../src/sources.js";
@@ -160,6 +161,40 @@ describe("macOS parsers", () => {
       { index: 2, name: "Capture screen 0", screen: 0 },
       { index: 3, name: "Capture screen 1", screen: 1 },
     ]);
+  });
+});
+
+describe("pickAvfoundationMicrophone", () => {
+  const audio = [
+    { index: 0, name: "iPhone 15 Microphone" },
+    { index: 1, name: "MacBook Pro Microphone" },
+  ];
+
+  it("selects a numeric microphone by index, not by a name that contains the number (#485)", () => {
+    expect(pickAvfoundationMicrophone("1", audio)).toBe("1");
+    expect(pickAvfoundationMicrophone("0", audio)).toBe("0");
+  });
+
+  it("prefers an exact name over an index", () => {
+    expect(pickAvfoundationMicrophone("1", [{ index: 0, name: "1" }, { index: 1, name: "Other" }])).toBe("0");
+  });
+
+  it("matches a name exactly, ignoring case, then as part of a name", () => {
+    expect(pickAvfoundationMicrophone("macbook pro microphone", audio)).toBe("1");
+    expect(pickAvfoundationMicrophone("iPhone", audio)).toBe("0");
+  });
+
+  it("falls back to part of a name for a number that is not a listed index", () => {
+    expect(pickAvfoundationMicrophone("15", audio)).toBe("0");
+  });
+
+  it("passes an unlisted number through and rejects an unknown name", () => {
+    expect(pickAvfoundationMicrophone("7", audio)).toBe("7");
+    expect(pickAvfoundationMicrophone("2", undefined)).toBe("2");
+    expect(() => pickAvfoundationMicrophone("Studio", audio)).toThrow(
+      'no microphone named "Studio" (available: "iPhone 15 Microphone", "MacBook Pro Microphone")',
+    );
+    expect(() => pickAvfoundationMicrophone("Studio", undefined)).toThrow("(available: none listed)");
   });
 });
 

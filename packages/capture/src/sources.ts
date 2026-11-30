@@ -245,6 +245,26 @@ export function avfoundationScreens(devices: AvfoundationDevices): { index: numb
     .sort((a, b) => a.screen - b.screen);
 }
 
+/**
+ * The avfoundation audio device for `startCapture({ microphone })`, as the
+ * index string ffmpeg takes. In order: an exact name, a listed device index
+ * ("1" is the device at index 1, even when an earlier name contains "1"),
+ * then part of a name. A number ffmpeg did not list is passed through as-is.
+ */
+export function pickAvfoundationMicrophone(microphone: string, audio: AvfoundationDevices["audio"] | undefined): string {
+  const want = microphone.toLowerCase();
+  const devices = audio ?? [];
+  const isIndex = /^\d+$/.test(microphone);
+  const match =
+    devices.find((d) => d.name.toLowerCase() === want) ??
+    (isIndex ? devices.find((d) => d.index === Number(microphone)) : undefined) ??
+    devices.find((d) => d.name.toLowerCase().includes(want));
+  if (match) return String(match.index);
+  if (isIndex) return microphone;
+  const names = devices.map((d) => `"${d.name}"`).join(", ") || "none listed";
+  throw new Error(`no microphone named "${microphone}" (available: ${names})`);
+}
+
 export async function listAvfoundation(run: Runner = realRunner, env: NodeJS.ProcessEnv = process.env): Promise<AvfoundationDevices | null> {
   const ffmpeg = ffmpegPath("darwin", env);
   if (!ffmpeg) return null;
