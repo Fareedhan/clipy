@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
 import { throwIfAborted } from "../audio.js";
-import { groupWordsIntoSegments, toTimeline, type TimedWord } from "../chunking.js";
+import { groupWordsForLanguage, toTimeline, type TimedWord } from "../chunking.js";
 import type { HostedProviderConfig } from "../types.js";
 import { languageCode, type AudioInput, type EngineOutput } from "./common.js";
 import { joinUrl, ProviderError, requestJson, sleep, tryPollJson } from "./http.js";
@@ -153,7 +153,7 @@ export async function transcribeRevAI(
   const words = extractWords(transcript.data.monologues);
   input.onProgress?.(1);
   return {
-    segments: toTimeline(groupWordsIntoSegments(words), input.info.durationSec),
+    segments: toTimeline(groupWordsForLanguage(words, config.language || job.language), input.info.durationSec),
     language: config.language ?? languageCode(job.language),
     engine: `revai${model ? `:${model}` : ""}`,
     gaps: [],

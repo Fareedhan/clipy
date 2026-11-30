@@ -75,7 +75,7 @@ export async function transcribeDeepgram(
     const transcript = alternative?.transcript?.trim();
     segments = groupWordsForLanguage(
       words,
-      channel?.detected_language,
+      config.language || channel?.detected_language,
       transcript && transcript !== words.map((w) => w.text).join(" ") ? transcript : undefined,
     );
   }

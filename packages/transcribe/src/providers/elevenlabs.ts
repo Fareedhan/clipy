@@ -57,7 +57,7 @@ export async function transcribeElevenLabs(
   }
   input.onProgress?.(1);
   return {
-    segments: toTimeline(groupWordsForLanguage(words, parsed.data.language_code, parsed.data.text), input.info.durationSec),
+    segments: toTimeline(groupWordsForLanguage(words, config.language || parsed.data.language_code, parsed.data.text), input.info.durationSec),
     language: config.language ?? languageCode(parsed.data.language_code),
     engine: `elevenlabs:${model}`,
     gaps: [],

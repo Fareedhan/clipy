@@ -112,7 +112,7 @@ export async function transcribeAssemblyAI(
       ? job.utterances.map((u) => ({ start: u.start / 1000, end: u.end / 1000, text: u.text, ...speakerField(u.speaker, config.diarize) }))
       : groupWordsForLanguage(
           (job.words ?? []).map((w) => ({ start: w.start / 1000, end: w.end / 1000, text: w.text, ...speakerField(w.speaker, config.diarize) })),
-          job.language_code,
+          config.language || job.language_code,
           job.text,
         );
   report(1);
