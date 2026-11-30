@@ -481,6 +481,28 @@ describe("Control chords when the edges are thinned", () => {
   });
 });
 
+describe("a transcript segment over the planner's limit", () => {
+  /** Plans a recording whose only segment is `text`, and returns the text the model was sent. */
+  async function sentText(text: string) {
+    const { baseUrl, seen } = await fakeProvider({ moments: [] });
+    const input = { ...payload(), transcript: [{ startMs: 0, endMs: 1000, text }] };
+    const result = await planMoments(input, { provider: { baseUrl, model: "test/model" } });
+    expect(result.planner).toBe("rules+model");
+    // The caller's input is left as it was.
+    expect(input.transcript[0].text).toBe(text);
+    const messages = seen.body!.messages as { content: string }[];
+    return (JSON.parse(messages[1].content) as { transcript: { text: string }[] }).transcript[0].text;
+  }
+
+  it.each([10_000, 10_001, 25_000])("plans a segment of %i characters, sending at most 10,000", async (length) => {
+    expect(await sentText("a".repeat(length))).toBe("a".repeat(10_000));
+  });
+
+  it("does not cut a surrogate pair in half", async () => {
+    expect(await sentText(`${"a".repeat(9_999)}\u{1F600}`)).toBe("a".repeat(9_999));
+  });
+});
+
 describe("a model answer cut off mid-way", () => {
   const realDelays = localPlannerRetry.delaysMs;
   beforeEach(() => {
