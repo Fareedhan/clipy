@@ -380,7 +380,7 @@ mod transcript_gap_tests {
 }
 
 #[cfg(all(test, windows))]
-mod tests {
+mod explorer_select_tests {
     use super::*;
     use std::os::windows::process::CommandExt;
 
