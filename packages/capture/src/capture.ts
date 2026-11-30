@@ -479,7 +479,14 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
       if (lastError) warnings.push(`${resolved.plans[0].label} could not start, recorded with ${label} instead: ${tail(lastError.stderr, 2)}`);
       break;
     } catch (err) {
-      if (!(err instanceof StartError)) throw err;
+      if (!(err instanceof StartError)) {
+        try {
+          await sampler.stop();
+        } catch {
+          // Keep the original startup error if pointer cleanup fails.
+        }
+        throw err;
+      }
       lastError = err;
     }
   }
