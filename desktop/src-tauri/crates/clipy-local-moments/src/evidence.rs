@@ -521,10 +521,19 @@ fn parse_click_elements(elements: &[ClickElement]) -> Vec<Label> {
 }
 
 fn click_label_at(elements: &[Label], t_ms: f64) -> Option<&[u16]> {
-    elements
-        .iter()
-        .find(|e| (e.time_ms - t_ms).abs() <= 50.0 && e.units.is_some())
-        .and_then(|e| e.units.as_deref())
+    let mut fallback = None;
+    for element in elements {
+        let Some(units) = element.units.as_deref() else {
+            continue;
+        };
+        if element.time_ms == t_ms {
+            return Some(units);
+        }
+        if fallback.is_none() && (element.time_ms - t_ms).abs() <= 50.0 {
+            fallback = Some(units);
+        }
+    }
+    fallback
 }
 
 fn cluster_clicks(events: &[&InteractionEvent], elements: &[Label]) -> Vec<ClickCluster> {

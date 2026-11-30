@@ -446,12 +446,16 @@ function clusterClicks(events: readonly CursorEvent[], clickElements: readonly C
     return clusters;
 }
 function clickElementAt(elements: readonly ClickElementEntry[], tMs: number): ClickElementEntry | null {
+    let fallback: ClickElementEntry | null = null;
     for (const entry of elements) {
-        if (Math.abs(entry.time_ms - tMs) <= 50 && (entry.label || entry.selector)) {
+        if (!entry.label && !entry.selector)
+            continue;
+        if (entry.time_ms === tMs)
             return entry;
-        }
+        if (!fallback && Math.abs(entry.time_ms - tMs) <= 50)
+            fallback = entry;
     }
-    return null;
+    return fallback;
 }
 function buildPromptContext(events: readonly CursorEvent[], clicks: readonly ClickCluster[], dwells: readonly HoverDwell[], flares: readonly FlareSpan[], penStrokes: readonly DrawStroke[], opts: {
     readonly captureRect: CaptureRect | null;
