@@ -775,7 +775,7 @@ fn scroll_bursts(events: &[&InteractionEvent], geometry: &Geometry) -> Vec<Json>
 }
 
 #[cfg(test)]
-mod tests {
+mod click_cluster_tests {
     use super::{cluster_clicks, parse_click_elements};
     use crate::input::{ClickElement, InteractionEvent};
 
