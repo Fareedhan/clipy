@@ -106,15 +106,6 @@ function stripCodeFence(text: string): string {
   return fenced ? fenced[1] : text;
 }
 
-function isHttpUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
 export async function chatJSON<T = unknown>(opts: ChatOptions): Promise<{ parsed: T; raw: { text: string } }> {
   const scope = providerScope.getStore();
   const provider = scope?.provider ?? null;
@@ -122,11 +113,10 @@ export async function chatJSON<T = unknown>(opts: ChatOptions): Promise<{ parsed
     // Rules only. The planner's schema accepts an empty list.
     return { parsed: { moments: [] } as T, raw: { text: "" } };
   }
-  if (!isHttpUrl(provider.baseUrl)) {
-    throw new LLMError({
-      message: "Model provider baseUrl must be an http:// or https:// URL",
-      transient: false,
-    });
+  let url: URL | null = null;
+  try { url = new URL(provider.baseUrl); } catch {}
+  if (url?.protocol !== "http:" && url?.protocol !== "https:") {
+    throw new LLMError({ message: "Model provider baseUrl must be an http:// or https:// URL", transient: false });
   }
   const res = await fetch(`${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
     method: "POST",
