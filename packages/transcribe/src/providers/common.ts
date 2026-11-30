@@ -154,7 +154,7 @@ export async function runInPieces(
   const skip = await piecesWithoutSpeech(input, plan, "invents");
   const pieces: Array<{ plan: (typeof plan)[number]; segments: RelativeSegment[] }> = [];
   const gaps: TranscriptGap[] = [];
-  let language: string | undefined;
+  const languageCounts = new Map<string, number>();
   let firstFailure: ProviderError | undefined;
   for (const [i, p] of plan.entries()) {
     throwIfAborted(input.signal);
@@ -167,7 +167,9 @@ export async function runInPieces(
       plan.length === 1 ? await readFile(input.wavPath) : await readWavSlice(input.wavPath, input.info, p.extractStartSec, p.extractDurSec);
     try {
       const out = await run(wav, p.extractDurSec, async () => silencesInPiece(await input.silences(), p));
-      language ??= out.language;
+      if (out.language !== undefined) {
+        languageCounts.set(out.language, (languageCounts.get(out.language) ?? 0) + 1);
+      }
       pieces.push({ plan: p, segments: out.segments });
     } catch (err) {
       // Cancellation wins over whatever the request failed with.
@@ -181,6 +183,14 @@ export async function runInPieces(
     input.onProgress?.((i + 1) / plan.length);
   }
   if (firstFailure && pieces.length === 0) throw firstFailure;
+  let language: string | undefined;
+  let maxCount = 0;
+  for (const [candidate, count] of languageCounts) {
+    if (count > maxCount) {
+      language = candidate;
+      maxCount = count;
+    }
+  }
   return { segments: mergePieces(pieces), language, gaps };
 }
 
