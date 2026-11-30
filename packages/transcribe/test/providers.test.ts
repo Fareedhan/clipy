@@ -1804,6 +1804,38 @@ describe("revai", () => {
     expect((err as Error).message).not.toContain(SECRET_TEXT);
   });
 
+  it.each([
+    ["invalid_media", "the audio format is not supported"],
+    ["empty_media", "the recording has no audio"],
+    ["duration_exceeded", "the recording is longer than the provider accepts"],
+    ["insufficient_balance", "the account is out of credit"],
+  ])("says why when the job fails with %s, still without the provider's detail", async (failure, reason) => {
+    server = await fakeServer((req, res) => {
+      if (req.url === "/speechtotext/v1/jobs") return json(res, { id: "rev-4", status: "in_progress" });
+      return json(res, { id: "rev-4", status: "failed", failure, failure_detail: SECRET_TEXT });
+    });
+    const err = await transcribeRevAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect((err as Error).message).toBe(`revai transcription failed: ${reason}`);
+    expect((err as Error).message).not.toContain(SECRET_TEXT);
+  });
+
+  it("does not echo an unknown failure code", async () => {
+    server = await fakeServer((req, res) => {
+      if (req.url === "/speechtotext/v1/jobs") return json(res, { id: "rev-5", status: "in_progress" });
+      return json(res, { id: "rev-5", status: "failed", failure: SECRET_TEXT });
+    });
+    const err = await transcribeRevAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 }).catch((e: Error) => e);
+    expect((err as Error).message).toBe("revai transcription failed: the provider reported an error for this audio");
+  });
+
+  it("says why when the job has already failed at upload", async () => {
+    server = await fakeServer((_req, res) => json(res, { id: "rev-6", status: "failed", failure: "empty_media" }));
+    const err = await transcribeRevAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 }).catch((e: Error) => e);
+    expect((err as Error).message).toBe("revai transcription failed: the recording has no audio");
+    expect(server.requests).toHaveLength(1);
+  });
+
   it("reports HTTP errors safely", async () => {
     server = await fakeServer((_req, res) => json(res, { title: SECRET_TEXT }, 401));
     await expectSafeError(transcribeRevAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }), "revai", 401);
