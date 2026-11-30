@@ -194,23 +194,35 @@ export function videoFilter(backend: Backend): string {
 export function buildFfmpegArgs(plan: CapturePlan): string[] {
   const args = ["-hide_banner", "-loglevel", "info", "-nostats", "-y"];
   const video = videoInputArgs(plan.video, plan.fps, plan.cursor);
-  args.push(...video);
+  let videoMap = "0:v:0";
   let audioMap: string | null = null;
   let filterComplex: string | null = null;
   if (plan.video.backend === "avfoundation") {
     if (plan.systemAudio) throw new Error("systemAudio is not supported with the avfoundation video backend");
+    args.push(...video);
     const audio = plan.audio?.backend === "avfoundation" ? plan.audio.device : "none";
     args.push("-i", `${plan.video.device}:${audio}`);
     if (plan.audio?.backend === "avfoundation") audioMap = "0:a:0";
+  } else if (plan.audio?.backend === "dshow" && !plan.systemAudio) {
+    // ffmpeg opens its inputs in order and starts recording once every one is
+    // open. A DirectShow microphone can take seconds to open, and a screen
+    // grabber opened before it puts those seconds at the start of the video,
+    // so the video would run behind the pointer events, which are timed from
+    // the start of recording. Opened last, the screen starts with the take.
+    args.push(...audioInputArgs(plan.audio), ...video);
+    videoMap = "1:v:0";
+    audioMap = "0:a:0";
   } else if (plan.audio && plan.systemAudio) {
     if (plan.audio.backend === "avfoundation" || plan.systemAudio.backend === "avfoundation") {
       throw new Error("avfoundation audio needs the avfoundation video backend");
     }
+    args.push(...video);
     args.push(...audioInputArgs(plan.audio));
     args.push(...audioInputArgs(plan.systemAudio));
     filterComplex = audioMixFilter(plan.amixNormalize ?? true, plan.micGain ?? 1, plan.systemGain ?? 1);
     audioMap = "[aout]";
   } else {
+    args.push(...video);
     const singleAudio = plan.audio ?? plan.systemAudio;
     if (singleAudio) {
       if (singleAudio.backend === "avfoundation") throw new Error("avfoundation audio needs the avfoundation video backend");
@@ -219,7 +231,7 @@ export function buildFfmpegArgs(plan: CapturePlan): string[] {
     }
   }
   if (filterComplex) args.push("-filter_complex", filterComplex);
-  args.push("-map", "0:v:0");
+  args.push("-map", videoMap);
   if (audioMap) args.push("-map", audioMap);
   args.push("-vf", videoFilter(plan.video.backend));
   args.push(...encoderArgs(plan.encoder, plan.fps, plan.quality));

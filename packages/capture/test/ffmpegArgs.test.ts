@@ -144,7 +144,20 @@ describe("buildFfmpegArgs", () => {
     expect(after(args, "-vf")).toBe("hwdownload,format=bgra,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p");
     // The dshow device name stays one argv element, spaces and all.
     expect(args).toContain("audio=Microphone (Realtek(R) Audio)");
-    expect(args.join(" ")).toContain("-map 0:v:0 -map 1:a:0");
+  });
+
+  it("opens a Windows microphone before the screen, so the video starts when recording does", () => {
+    // ffmpeg opens its inputs in order and starts recording once all are open.
+    // A dshow microphone can take seconds to open; opened after the screen,
+    // it left the video seconds behind the pointer events (timed from the
+    // start of recording) and the file twice as long as the take.
+    for (const video of [{ backend: "ddagrab", outputIndex: 0 }, { backend: "gdigrab" }] as const) {
+      const args = buildFfmpegArgs({ ...base, video, audio: { backend: "dshow", device: "Microphone (Realtek(R) Audio)" } });
+      const inputs = args.flatMap((a, i) => (a === "-i" ? [args[i + 1]] : []));
+      expect(inputs[0]).toBe("audio=Microphone (Realtek(R) Audio)");
+      expect(inputs).toHaveLength(2);
+      expect(args.join(" ")).toContain("-map 1:v:0 -map 0:a:0");
+    }
   });
 
   it("falls back to gdigrab, cropped to a display when its bounds are known", () => {
