@@ -151,8 +151,12 @@ export function modelFilePaths(model: LocalModelId, dir: string): Record<string,
   return out;
 }
 
+function unknownModelError(model: string): Error {
+  return new Error(`Unknown local model "${model}". Available models: ${Object.keys(LOCAL_MODELS).join(", ")}`);
+}
+
 export function modelStatus(model: LocalModelId, modelDir?: string): { installed: boolean; dir: string } {
-  if (!(model in LOCAL_MODELS)) throw new Error(`Unknown local model "${model}"`);
+  if (!(model in LOCAL_MODELS)) throw unknownModelError(model);
   const dir = join(modelDir ?? defaultModelDir(), model);
   let installed = false;
   try {
@@ -545,7 +549,7 @@ export async function downloadModel(
   options: { modelDir?: string; signal?: AbortSignal; onProgress?: (fraction: number) => void } = {},
 ): Promise<string> {
   const spec = LOCAL_MODELS[model];
-  if (!spec) throw new Error(`Unknown local model "${model}"`);
+  if (!spec) throw unknownModelError(model);
   const root = options.modelDir ?? defaultModelDir();
   const status = modelStatus(model, root);
   if (status.installed) {

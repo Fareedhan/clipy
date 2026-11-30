@@ -571,3 +571,13 @@ describe("transcribeLocal with a broken model", () => {
   });
 });
 
+
+describe("unknown local model", () => {
+  it("lists the models you can pick when the name is wrong", () => {
+    expect(() => modelStatus("nope" as never)).toThrow(/Unknown local model "nope"\. Available models: english-fast, multilingual/);
+  });
+
+  it("gives the same hint when downloading", async () => {
+    await expect(downloadModel("nope" as never)).rejects.toThrow(/Available models: english-fast, multilingual/);
+  });
+});
