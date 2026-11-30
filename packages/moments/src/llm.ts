@@ -177,8 +177,11 @@ export async function chatJSON<T = unknown>(opts: ChatOptions): Promise<{ parsed
     ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}),
     ...provider.headers,
   };
+  // Redirects are never followed: the request carries the transcript and the
+  // key. "manual" hands the 3xx back (with "error", Node reports it as
+  // "fetch failed", which reads as a network error and is retried).
   const send = (request: Record<string, unknown>) =>
-    fetch(url, { method: "POST", redirect: "error", signal: opts.signal, headers, body: JSON.stringify(request) });
+    fetch(url, { method: "POST", redirect: "manual", signal: opts.signal, headers, body: JSON.stringify(request) });
   let request: Record<string, unknown> = {
     model: provider.model,
     messages: opts.messages.map((message) => ({ ...message })),
@@ -205,6 +208,11 @@ export async function chatJSON<T = unknown>(opts: ChatOptions): Promise<{ parsed
       break;
     }
     res = await send(request);
+  }
+  if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+    // Asking again will not help: the base URL needs changing.
+    await res.body?.cancel().catch(() => undefined);
+    throw new LLMError({ message: MODEL_ERROR.redirect, transient: false, upstreamStatus: res.status });
   }
   if (!res.ok) {
     // The body can echo the transcript, so it is not included in the message.
@@ -264,6 +272,7 @@ export const MODEL_ERROR = {
   noCompletion: "Model provider returned no completion",
   unparseable: "Model provider JSON parse failed",
   tooLarge: "Model provider answer was too large",
+  redirect: "Model provider answered with a redirect, which is not followed: check the base URL",
 } as const;
 
 async function readCapped(res: Response, maxBytes: number): Promise<string> {
