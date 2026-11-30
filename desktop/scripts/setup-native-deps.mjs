@@ -122,7 +122,13 @@ async function linkSystemFfmpeg() {
 }
 
 async function main() {
-  if (process.platform === "linux") return linkSystemFfmpeg();
+  if (process.platform === "linux") {
+    if (process.env.FFMPEG_DIR) {
+      log("using FFmpeg from FFMPEG_DIR");
+      return;
+    }
+    return linkSystemFfmpeg();
+  }
   if (process.platform !== "darwin") {
     log(`nothing to do on ${process.platform}`);
     return;

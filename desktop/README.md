@@ -12,18 +12,24 @@ repository. It is built with Tauri 2 (Rust) and a Vite + React window.
 
 Clipy Local is not the Clipy app. The full Clipy app, with share links anyone
 can watch, AI with no keys to manage, search across all your recordings and
-team workspaces, is a separate download at
-[clipy.online/download](https://clipy.online/download). The two can be
-installed side by side.
+team workspaces, is available on multiple platforms:
 
+- [Desktop app (macOS and Windows)](https://clipy.online/download)
+- [iPhone and iPad (App Store)](https://apps.apple.com/app/clipy-screen-recorder/id6836756677)
+- [Android (Google Play)](https://play.google.com/store/apps/details?id=online.clipy.android)
+- [Web app](https://clipy.online/)
+
+The desktop app and Clipy Local can be installed side by side.
 ## Build it
 
 You need Rust 1.88 or newer, Node.js 20.19 or newer and pnpm. On macOS, Xcode or
-the Command Line Tools (macOS 12.3 or newer to run the app). On Windows, use
-Visual Studio Build Tools 2022 with the **Desktop development with C++**
-workload and a Windows 10 or 11 SDK. You also need LLVM 18 and FFmpeg 7 shared
-libraries; the reproducible setup is below. Linux compiles but
-does not record yet (see [Linux](#linux)).
+the Command Line Tools (macOS 12.3 or newer to run the app; with Command Line
+Tools only, `scripts/tauri-local.mjs` and `scripts/test-rust.sh` automatically
+use `scripts/xcodebuild-cidre-shims.sh`). On Windows, use Visual Studio Build
+Tools 2022 with the **Desktop development with C++** workload and a Windows 10
+or 11 SDK. You also need LLVM 18 and FFmpeg 7 shared libraries; the
+reproducible setup is below. Linux compiles but does not record yet (see
+[Linux](#linux)).
 
 ```bash
 cd desktop
@@ -33,6 +39,9 @@ pnpm setup:native-deps  # once: macOS downloads the FFmpeg framework, Linux link
 pnpm tauri:dev        # run it
 pnpm tauri:build      # build the app bundle or installer
 ```
+
+On macOS, `pnpm tauri:build` writes `Clipy Local.app` and the `.dmg` installer
+under `src-tauri/target/release/bundle/`.
 
 The local edition is the default: `cargo build` and `pnpm tauri:build` need no
 feature flags, and `src-tauri/tauri.conf.json` is the local edition's config
@@ -129,8 +138,10 @@ video plays and the spoken audio is present.
 
 ```bash
 pnpm exec tsc --noEmit
+pnpm test
 node --test scripts/desktop-packaging.test.mjs scripts/speech-permissions.test.mjs
 bash scripts/test-rust.sh --locked --lib   # macOS: finds the FFmpeg framework for you
+node --test scripts/arec-validator.test.mjs  # macOS, uses the staged desktop build
 ```
 
 The Bash Rust helper is macOS-only. The Windows Rust-test environment and
