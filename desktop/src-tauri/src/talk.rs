@@ -2858,12 +2858,14 @@ mod tests {
         assert!(!TalkKey::Off.overlaps(TalkKey::Off));
         assert!(!TalkKey::Option.overlaps(TalkKey::Control));
         assert!(!TalkKey::RightShift.overlaps(TalkKey::Fn));
+        // Option and Right Option are Mac keys, so this uses the Mac's
+        // defaults whatever platform the tests run on.
         assert_eq!(
-            resolve_keys(None, Some(TalkKey::RightOption)),
+            resolve_keys_from(None, Some(TalkKey::RightOption), MAC_DEFAULT_KEYS),
             (TalkKey::Option, TalkKey::Off)
         );
         assert_eq!(
-            resolve_keys(Some(TalkKey::RightOption), Some(TalkKey::Option)),
+            resolve_keys_from(Some(TalkKey::RightOption), Some(TalkKey::Option), MAC_DEFAULT_KEYS),
             (TalkKey::RightOption, TalkKey::Off)
         );
     }
