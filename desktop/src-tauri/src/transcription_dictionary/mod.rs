@@ -48,6 +48,9 @@ pub struct DictionaryDto {
     /// How many words Apple Speech is given; the rest still get the
     /// spelling pass.
     apple_limit: usize,
+    /// Words and spellings the spelling pass cannot use (punctuation at the
+    /// start or end), so the settings screen can say so.
+    unusable: Vec<String>,
 }
 
 fn to_rules(entries: Vec<EntryDto>) -> Vec<rules::Entry> {
@@ -72,6 +75,7 @@ fn to_dto(entries: &[rules::Entry]) -> DictionaryDto {
             .collect(),
         max_entries: rules::MAX_ENTRIES,
         apple_limit: rules::MAX_CONTEXT_STRINGS,
+        unusable: rules::unusable_spellings(entries),
     }
 }
 

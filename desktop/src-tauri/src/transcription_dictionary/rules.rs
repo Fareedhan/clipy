@@ -200,6 +200,19 @@ fn pattern_tokens(value: &str) -> Option<Vec<(String, bool)>> {
     (!tokens.is_empty()).then_some(tokens)
 }
 
+/// The words and "sounds like" spellings the spelling pass cannot use,
+/// because they start or end with punctuation ("C++", "(beta)"). They are
+/// still saved, and a word still goes to Apple Speech; they just never fix a
+/// transcript. In list order, each word before its aliases.
+pub fn unusable_spellings(entries: &[Entry]) -> Vec<String> {
+    entries
+        .iter()
+        .flat_map(|entry| std::iter::once(&entry.word).chain(entry.sounds_like.iter()))
+        .filter(|spelling| pattern_tokens(spelling).is_none())
+        .cloned()
+        .collect()
+}
+
 /// Applies the dictionary to the segments' texts, in order. Returns `None`
 /// when nothing changed, so the caller can leave its transcript untouched.
 pub fn correct(segments: &[&str], entries: &[Entry]) -> Option<Vec<Group>> {
@@ -508,6 +521,26 @@ mod tests {
         let entries = [entry("Node.js", &[])];
         let groups = correct(&[seg("use node.js here")], &entries).unwrap();
         assert_eq!(texts(&groups), vec!["use Node.js here"]);
+    }
+
+    #[test]
+    fn unusable_spellings_are_the_ones_correct_skips() {
+        let entries = clean(vec![
+            entry("C++", &["see plus plus", "(cpp)"]),
+            entry("Node.js", &["node js"]),
+            entry("Jones'", &[]),
+            entry("Clipy", &["clippy"]),
+        ])
+        .unwrap();
+        assert_eq!(unusable_spellings(&entries), vec!["C++", "(cpp)", "Jones'"]);
+        // Whatever it lists really does nothing, and the rest still works.
+        assert_eq!(
+            correct(&[seg("plan c and (cpp) and jones'")], &entries),
+            None
+        );
+        let groups = correct(&[seg("see plus plus")], &entries).unwrap();
+        assert_eq!(texts(&groups), vec!["C++"]);
+        assert_eq!(unusable_spellings(&[]), Vec::<String>::new());
     }
 
     #[test]

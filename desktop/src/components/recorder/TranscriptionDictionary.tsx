@@ -20,6 +20,11 @@ function splitSpellings(value: string): string[] {
     .filter(Boolean);
 }
 
+/** The entry's word and spellings the spelling pass cannot use. */
+function unusableIn(entry: DictionaryEntryDto, unusable: string[]): string[] {
+  return [entry.word, ...entry.soundsLike].filter((spelling) => unusable.includes(spelling));
+}
+
 /**
  * Settings → Preferences → Transcription → Dictionary: words local
  * transcripts should spell right. Apple Speech listens for them, and every
@@ -79,7 +84,7 @@ export function TranscriptionDictionary() {
   );
 
   if (!dictionary?.supported) return null;
-  const { entries, appleLimit, maxEntries } = dictionary;
+  const { entries, appleLimit, maxEntries, unusable } = dictionary;
   const full = entries.length >= maxEntries;
 
   return (
@@ -135,6 +140,11 @@ export function TranscriptionDictionary() {
                     {entry.soundsLike.length > 0 && (
                       <div className="truncate text-[12px] text-ink-secondary">
                         {t("soundsLikeList", { spellings: entry.soundsLike.join(", ") })}
+                      </div>
+                    )}
+                    {unusableIn(entry, unusable).length > 0 && (
+                      <div className="text-[12px] leading-snug text-ink-secondary">
+                        {t("unusable", { spellings: unusableIn(entry, unusable).join(", ") })}
                       </div>
                     )}
                   </div>
