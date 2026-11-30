@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { open, stat } from "node:fs/promises";
+import { open, stat, type FileHandle } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseSilencedetectOutput, type SilenceSpan } from "./chunking.js";
 import type { AudioTrack } from "./types.js";
@@ -238,43 +238,63 @@ export interface WavInfo {
   durationSec: number;
 }
 
-/** Read a PCM WAV header (RIFF chunks, so extra LIST chunks are skipped). */
+const PCM_SUBFORMAT_GUID = Buffer.from([1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]);
+
+/** Read up to `buf.length` bytes from `fh` at `position`, looping across short reads until filled or EOF. */
+async function readExact(fh: FileHandle, buf: Buffer, position: number): Promise<number> {
+  let total = 0;
+  while (total < buf.length) {
+    const { bytesRead } = await fh.read(buf, total, buf.length - total, position + total);
+    if (bytesRead === 0) break;
+    total += bytesRead;
+  }
+  return total;
+}
+
+/** Read a PCM WAV header (RIFF chunks, skipping extra LIST and metadata chunks of any size). */
 export async function readWavInfo(path: string): Promise<WavInfo> {
   const size = (await stat(path)).size;
   const fh = await open(path, "r");
   try {
-    const head = Buffer.alloc(Math.min(size, 64 * 1024));
-    await fh.read(head, 0, head.length, 0);
-    if (head.toString("ascii", 0, 4) !== "RIFF" || head.toString("ascii", 8, 12) !== "WAVE") {
+    const riff = Buffer.alloc(12);
+    if (size < 12 || (await readExact(fh, riff, 0)) < 12) {
       throw new Error(`${path} is not a WAV file`);
     }
+    if (riff.toString("ascii", 0, 4) !== "RIFF" || riff.toString("ascii", 8, 12) !== "WAVE") {
+      throw new Error(`${path} is not a WAV file`);
+    }
+    const chunkHeader = Buffer.alloc(8);
     let pos = 12;
     let fmt: { channels: number; sampleRate: number; bits: number } | null = null;
-    while (pos + 8 <= head.length) {
-      const id = head.toString("ascii", pos, pos + 4);
-      const len = head.readUInt32LE(pos + 4);
+    while (pos + 8 <= size) {
+      if ((await readExact(fh, chunkHeader, pos)) < 8) break;
+      const id = chunkHeader.toString("ascii", 0, 4);
+      const len = chunkHeader.readUInt32LE(4);
       const body = pos + 8;
       if (id === "fmt ") {
-        if (len < 16 || body + 16 > head.length || len > size - body) {
+        if (len < 16 || len > size - body) {
           throw new Error(`${path} has an incomplete WAV format chunk`);
         }
-        const format = head.readUInt16LE(body);
+        const fmtBytes = Math.min(len, 40);
+        const fmtBuf = Buffer.alloc(fmtBytes);
+        if ((await readExact(fh, fmtBuf, body)) < fmtBytes) {
+          throw new Error(`${path} has an incomplete WAV format chunk`);
+        }
+        const format = fmtBuf.readUInt16LE(0);
         let supportedPcm = format === 1;
         if (format === 0xfffe) {
-          if (len < 40 || body + 40 > head.length || len > size - body || head.readUInt16LE(body + 16) < 22) {
+          if (len < 40 || fmtBuf.readUInt16LE(16) < 22) {
             throw new Error(`${path} has an incomplete WAV extensible format chunk`);
           }
-          supportedPcm = head.subarray(body + 24, body + 40).equals(
-            Buffer.from([1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]),
-          );
+          supportedPcm = fmtBuf.subarray(24, 40).equals(PCM_SUBFORMAT_GUID);
         }
         if (!supportedPcm) {
           throw new Error(`${path} uses unsupported WAV encoding format ${format}; only PCM is supported`);
         }
-        const channels = head.readUInt16LE(body + 2);
-        const sampleRate = head.readUInt32LE(body + 4);
-        const bits = head.readUInt16LE(body + 14);
-        if (channels === 0 || sampleRate === 0 || bits === 0) {
+        const channels = fmtBuf.readUInt16LE(2);
+        const sampleRate = fmtBuf.readUInt32LE(4);
+        const bits = fmtBuf.readUInt16LE(14);
+        if (channels === 0 || sampleRate === 0 || bits === 0 || bits % 8 !== 0) {
           throw new Error(`${path} has invalid WAV format information`);
         }
         fmt = {
