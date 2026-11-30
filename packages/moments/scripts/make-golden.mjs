@@ -467,6 +467,25 @@ const cases = [];
   });
 }
 
+// 14. Ordinary key presses, with no Control key held.
+{
+  const r = recorder();
+  r.key(1000, 0, "key_down").key(1100, 0, "key_up");
+  r.key(1300, 1, "key_down").key(1400, 1, "key_up");
+  r.key(2600, 2, "key_down").key(2700, 2, "key_up");
+  cases.push({
+    name: "keyboard-bursts",
+    description: "Ordinary key presses without Control: two key bursts and no flare.",
+    input: input({
+      durationMs: 5000,
+      transcript: utterance(3000, 500, "entering a search query"),
+      ...r.done(),
+      capture: SCREEN,
+    }),
+    cues: [{ timestamp_ms: 3000, reason: "The user enters a search query." }],
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Running.
 
