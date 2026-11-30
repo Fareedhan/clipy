@@ -154,25 +154,29 @@ export async function countAudioTracks(inputPath: string, signal?: AbortSignal):
 
 /**
  * ffmpeg arguments that pick `track` from a file with `audioTracks` audio
- * streams: `-map 0:a:N` for one track, or an amix of every track. The mix
- * keeps each track's level (normalize=0), so speech is not turned down by
- * the number of tracks, and runs as long as the longest track.
+ * streams: one track, or an amix of every track. Each track is first padded
+ * with silence up to its first sample (`aresample=first_pts=0`), so a track
+ * that starts late stays on the recording's timeline. The mix keeps each
+ * track's level (normalize=0), so speech is not turned down by the number of
+ * tracks, and runs as long as the longest track.
  */
 export function audioTrackArgs(inputPath: string, track: AudioTrack, audioTracks: number): string[] {
   if (track !== "mix" && !(Number.isInteger(track) && track >= 0)) {
     throw new Error(`audioTrack must be a whole number from 0, or "mix" (got ${String(track)})`);
   }
   if (audioTracks === 0) throw new NoAudioTrackError(inputPath);
-  if (track === "mix") {
-    if (audioTracks === 1) return ["-map", "0:a:0"];
-    const inputs = Array.from({ length: audioTracks }, (_, i) => `[0:a:${i}]`).join("");
-    return ["-filter_complex", `${inputs}amix=inputs=${audioTracks}:duration=longest:normalize=0[mix]`, "-map", "[mix]"];
+  const aligned = (i: number) => `[0:a:${i}]aresample=first_pts=0[a${i}]`;
+  if (track === "mix" && audioTracks > 1) {
+    const tracks = Array.from({ length: audioTracks }, (_, i) => i);
+    const graph = `${tracks.map(aligned).join(";")};${tracks.map((i) => `[a${i}]`).join("")}amix=inputs=${audioTracks}:duration=longest:normalize=0[mix]`;
+    return ["-filter_complex", graph, "-map", "[mix]"];
   }
-  if (track >= audioTracks) {
+  const one = track === "mix" ? 0 : track;
+  if (one >= audioTracks) {
     const has = `${audioTracks} audio track${audioTracks === 1 ? "" : "s"}`;
-    throw new Error(`${inputPath} has ${has}, so there is no audio track ${track} (tracks are numbered from 0)`);
+    throw new Error(`${inputPath} has ${has}, so there is no audio track ${one} (tracks are numbered from 0)`);
   }
-  return ["-map", `0:a:${track}`];
+  return ["-filter_complex", aligned(one), "-map", `[a${one}]`];
 }
 
 /**

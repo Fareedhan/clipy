@@ -117,6 +117,25 @@ describe.skipIf(!hasFfmpeg)("extractAudio with more than one audio track", () =>
     expect(await meanDb("mix", "track-mix.wav")).toBeGreaterThan(-35);
   });
 
+  it("keeps a track that starts late on the recording's timeline, mixed or alone", async () => {
+    // 3 s of silence, and a 2 s tone whose first sample is at 1 s.
+    const delayed = join(dir, "delayed-track.mkv");
+    ff([
+      "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=3",
+      "-itsoffset", "1", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+      "-map", "0:a", "-map", "1:a", "-c:a", "pcm_s16le", delayed,
+    ]);
+    for (const track of ["mix", 1] as const) {
+      const out = join(dir, `delayed-${track}.wav`);
+      await extractAudio(delayed, out, undefined, track);
+      expect((await readWavInfo(out)).durationSec).toBeCloseTo(3, 1);
+      const [first, ...rest] = await detectSilences(out);
+      expect(first.startSec).toBeCloseTo(0, 1);
+      expect(first.endSec).toBeCloseTo(1, 1);
+      expect(rest).toEqual([]);
+    }
+  });
+
   it("says clearly when the track does not exist", async () => {
     await expect(extractAudio(twoTracks, join(dir, "track-2.wav"), undefined, 2)).rejects.toThrow(
       /has 2 audio tracks, so there is no audio track 2 \(tracks are numbered from 0\)/,
