@@ -23,6 +23,9 @@ type LocalRecording = {
 /** `list_local_recordings`: `retention_days` is 0 when nothing expires. */
 type LocalListing = { retention_days: number; recordings: LocalRecording[] };
 
+type Filter = "all" | "kept" | "attention";
+type Sort = "newest" | "oldest" | "largest";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 type LocalT = ReturnType<typeof useTranslations<"desktop.local">>;
@@ -62,6 +65,8 @@ export default function LocalModePanel({ signedIn, listAll = false, onRetentionD
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
   const [savingRename, setSavingRename] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<Sort>("newest");
   const refreshSeq = useRef(0);
   const refresh = useCallback(() => {
     const seq = ++refreshSeq.current;
@@ -147,6 +152,13 @@ export default function LocalModePanel({ signedIn, listAll = false, onRetentionD
   };
   const error = actionError ?? readError;
   const total = recordings.reduce((sum, row) => sum + row.bytes, 0);
+  // The filter and sort choices live in state above, so the two-second refresh
+  // only replaces `recordings` and never resets them.
+  // When it was made, not when it was last processed.
+  const madeAt = (row: LocalRecording) => row.recorded_at_ms ?? 0;
+  const visible = recordings
+    .filter((row) => filter === "all" || (filter === "kept" ? row.kept : row.stage === "failed"))
+    .sort((a, b) => sort === "oldest" ? madeAt(a) - madeAt(b) : sort === "largest" ? b.bytes - a.bytes : madeAt(b) - madeAt(a));
   const recordingCard = (row: LocalRecording) => {
     const statusText = row.stage === "ready"
       ? t("status.ready")
@@ -237,7 +249,28 @@ export default function LocalModePanel({ signedIn, listAll = false, onRetentionD
         : t("totalOnDevice", { size: formatBytes(t, total), device: deviceName, days: retentionDays })}</p>}
       {/* Windows has no on-device speech engine: say where the audio goes. */}
       {!LOCAL_EDITION && isWindows && <p className="text-ink-secondary">{t("windowsAudio")}</p>}
-      {listAll && recordings.map(recordingCard)}
+      {listAll && (
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-1">
+            {t("filter.label")}
+            <select value={filter} onChange={(event) => setFilter(event.target.value as Filter)} className="rounded-sm bg-row-hover px-1 py-0.5 text-ink-text">
+              <option value="all">{t("filter.all")}</option>
+              <option value="kept">{t("filter.kept")}</option>
+              <option value="attention">{t("filter.attention")}</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-1">
+            {t("sort.label")}
+            <select value={sort} onChange={(event) => setSort(event.target.value as Sort)} className="rounded-sm bg-row-hover px-1 py-0.5 text-ink-text">
+              <option value="newest">{t("sort.newest")}</option>
+              <option value="oldest">{t("sort.oldest")}</option>
+              <option value="largest">{t("sort.largest")}</option>
+            </select>
+          </label>
+        </div>
+      )}
+      {listAll && visible.length === 0 && <p role="status" className="py-4 text-center text-ink-secondary">{t("filter.empty")}</p>}
+      {listAll && visible.map(recordingCard)}
       {!listAll && recordings[0] && recordingCard(recordings[0])}
       {!listAll && recordings.length > 1 && <button type="button" className="text-flash-600" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{showAll ? t("hidePrevious") : t("previous", { count: recordings.length - 1 })}</button>}
       {!listAll && showAll && <div className="max-h-40 space-y-2 overflow-y-auto">{recordings.slice(1).map(recordingCard)}</div>}
