@@ -56,6 +56,9 @@
             "kind": {
               "type": "string",
               "const": "none"
+            },
+            "language": {
+              "type": "string"
             }
           },
           "required": [
@@ -76,6 +79,9 @@
                 "english-fast",
                 "multilingual"
               ]
+            },
+            "language": {
+              "type": "string"
             }
           },
           "required": [
@@ -100,6 +106,9 @@
             "model": {
               "type": "string",
               "minLength": 1
+            },
+            "language": {
+              "type": "string"
             }
           },
           "required": [
@@ -126,6 +135,9 @@
             "model": {
               "type": "string",
               "minLength": 1
+            },
+            "language": {
+              "type": "string"
             }
           },
           "required": [
@@ -155,6 +167,9 @@
             "model": {
               "type": "string",
               "minLength": 1
+            },
+            "language": {
+              "type": "string"
             }
           },
           "required": [
