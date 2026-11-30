@@ -238,6 +238,9 @@
           "english-fast": "English, fast (Parakeet TDT-CTC 110M)",
           "multilingual": "All languages (Whisper base)"
         },
+        "remove": "Remove ({size})",
+        "removeLabel": "Remove {label} ({size})",
+        "removing": "Removing…",
         "installed": "Downloaded. Transcribes on this {device}.",
         "verifying": "Checking the download…",
         "downloading": "Downloading {received} of {total}",

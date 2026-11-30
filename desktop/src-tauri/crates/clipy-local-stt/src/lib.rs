@@ -49,7 +49,9 @@ pub use error::{Result, SttError};
 pub use local::{
     transcribe_local, transcribe_local_with_words, LOCAL_ENGINE_AVAILABLE, WHISPER_ENGINE_AVAILABLE,
 };
-pub use models::{default_model_dir, download_model, model_status, LocalModelId, ModelStatus};
+pub use models::{
+    default_model_dir, download_model, model_status, remove_model, LocalModelId, ModelStatus,
+};
 pub use providers::{transcribe_with_provider, ProviderConfig};
 
 /// One spoken stretch, in milliseconds from the start of the recording.

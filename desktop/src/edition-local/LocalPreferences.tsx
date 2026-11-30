@@ -12,6 +12,7 @@ import {
   getLocalSettings,
   localModelStatus,
   onLocalModelProgress,
+  removeLocalModel,
   saveLocalSettings,
   type KeyUpdate,
   type LocalModelId,
@@ -366,12 +367,17 @@ function ModelDownload({
   onDownload,
   locale,
   t,
+  removing,
+  onRemove,
 }: {
   status: LocalModelStatusDto | undefined;
   progress: LocalModelProgressDto | null;
   onDownload: () => void;
   locale: Locale;
   t: DesktopT;
+  /** Remove was pressed and the files are being deleted. */
+  removing: boolean;
+  onRemove: () => void;
 }) {
   const group = useRef<HTMLDivElement>(null);
   const description = useId();
@@ -405,6 +411,21 @@ function ModelDownload({
         )}
         {running && <span className="sr-only">{verifying ? progressText : milestone}</span>}
       </div>
+      {status.installed && (
+        <div className="mt-1.5">
+          <button
+            type="button"
+            className={SMALL_BUTTON}
+            aria-label={t("local.preferences.download.removeLabel", { label, size: formatBytes(locale, status.sizeBytes) })}
+            disabled={removing}
+            onClick={() => { group.current?.focus(); onRemove(); }}
+          >
+            {removing
+              ? t("local.preferences.download.removing")
+              : t("local.preferences.download.remove", { size: formatBytes(locale, status.sizeBytes) })}
+          </button>
+        </div>
+      )}
       {running && (
         <div className="space-y-1.5">
           <div
@@ -456,6 +477,7 @@ function TranscriptionSection({
   const [replacingKey, setReplacingKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<SaveMessage | null>(null);
+  const [removing, setRemoving] = useState<LocalModelId | null>(null);
   const [models, setModels] = useState<LocalModelStatusDto[]>([]);
   const [progress, setProgress] = useState<LocalModelProgressDto | null>(null);
   const option = TRANSCRIPTION_OPTIONS.find((o) => o.value === choice) ?? TRANSCRIPTION_OPTIONS[0];
@@ -521,6 +543,21 @@ function TranscriptionSection({
     }
   };
 
+  const remove = (id: LocalModelId) => {
+    setMessage(null);
+    setRemoving(id);
+    removeLocalModel(id)
+      .then(() => {
+        // The last download's outcome no longer describes the row.
+        setProgress((current) => (current?.model === id ? null : current));
+      })
+      .catch((err) => setMessage({ tone: "error", text: String(err) }))
+      .finally(() => {
+        setRemoving((current) => (current === id ? null : current));
+        refreshModels();
+      });
+  };
+
   const download = (id: LocalModelId) => {
     setMessage(null);
     setProgress({ model: id, stage: "downloading", receivedBytes: 0, totalBytes: models.find((m) => m.id === id)?.sizeBytes ?? 0, error: null });
@@ -563,6 +600,8 @@ function TranscriptionSection({
             onDownload={() => download(localModel)}
             locale={locale}
             t={t}
+            removing={removing === localModel}
+            onRemove={() => remove(localModel)}
           />
         )}
         {keyed && (
