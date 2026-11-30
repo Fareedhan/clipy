@@ -207,7 +207,7 @@ export class ModelWriteError extends Error {
         ? "the disk is full"
         : code === "EDQUOT"
           ? "the disk quota is used up"
-          : code === "EACCES" || code === "EPERM" || code === "EROFS"
+          : code === "EACCES" || code === "EPERM" || code === "EROFS" || code === "ENOTDIR" || code === "EEXIST"
             ? "the folder cannot be written to"
             : "the file could not be written";
     super(`Could not save ${what} to ${dest}: ${why}${code ? ` (${code})` : ""}. Nothing was installed.`, { cause });
@@ -602,8 +602,15 @@ export async function downloadModel(
     }
     throw cancelled();
   }
-  await mkdir(root, { recursive: true });
-  const stage = await claimStage(root, model);
+  // Creating the folder is part of installing the model: report a bad, full or read-only
+  // destination the same way as a failed write, not as a raw syscall error.
+  let stage: string;
+  try {
+    await mkdir(root, { recursive: true });
+    stage = await claimStage(root, model);
+  } catch (err) {
+    throw new ModelWriteError(spec.label, root, err);
+  }
   activeStages.add(stage);
   const hasArchive = spec.files.some((f) => f.archive);
   const total = spec.files.reduce((n, f) => n + (f.bytes ?? 0), 0) || spec.sizeBytes;
