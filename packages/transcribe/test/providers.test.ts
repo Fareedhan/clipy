@@ -537,7 +537,7 @@ describe("deepgram", () => {
     ];
     server = await fakeServer((_req, res) => json(res, { results: { channels: [{ alternatives: [{ words }] }] } }));
     const r = await transcribeDeepgram(await audioInput(3), { apiKey: KEY, baseUrl: server.url, language: "ja" });
-    expect(r.segments).toEqual([{ startMs: 200, endMs: 2700, text: "まずGitHub Actionsを開く。" }]);
+    expect(r.segments.map(({ words: _words, ...segment }) => segment)).toEqual([{ startMs: 200, endMs: 2700, text: "まずGitHub Actionsを開く。" }]);
   });
 
   it("reports HTTP errors safely", async () => {
@@ -764,7 +764,7 @@ describe("assemblyai", () => {
       });
     });
     const r = await transcribeAssemblyAI(await audioInput(2), { apiKey: KEY, baseUrl: server.url, language: "ja" }, { pollIntervalMs: 5 });
-    expect(r.segments).toEqual([{ startMs: 100, endMs: 1100, text: transcript }]);
+    expect(r.segments.map(({ words: _words, ...segment }) => segment)).toEqual([{ startMs: 100, endMs: 1100, text: transcript }]);
   });
 
   it.each([
@@ -936,7 +936,7 @@ describe("elevenlabs", () => {
       })),
     }));
     const r = await transcribeElevenLabs(await audioInput(2), { apiKey: KEY, baseUrl: server.url, language: "ja" });
-    expect(r.segments).toEqual([{ startMs: 100, endMs: 1100, text: transcript }]);
+    expect(r.segments.map(({ words: _words, ...segment }) => segment)).toEqual([{ startMs: 100, endMs: 1100, text: transcript }]);
   });
 
   it("keeps Mandarin spacing tokens inside a segment without timing the spaces or audio events", async () => {
@@ -1909,7 +1909,7 @@ describe("revai", () => {
       { apiKey: KEY, baseUrl: server.url, language: configLanguage },
       { pollIntervalMs: 5 },
     );
-    expect(r.segments).toEqual([{ startMs, endMs, text: expectedText }]);
+    expect(r.segments.map(({ words: _words, ...segment }) => segment)).toEqual([{ startMs, endMs, text: expectedText }]);
     expect(r.language).toBe(expectedLanguage);
   });
 
