@@ -1253,9 +1253,19 @@ pub(crate) fn apple_speech_locale() -> Option<String> {
         .filter(|locale| !locale.is_empty())
 }
 
+/// The Mac's first preferred language (`en-US`), or `None` when it cannot be
+/// read. On Apple silicon the default transcription model depends on it
+/// (`transcription_choice::recommended`).
+#[cfg(target_os = "macos")]
+pub(crate) fn system_language() -> Option<String> {
+    native(json!({"op":"language"}))
+        .ok()
+        .and_then(|reply| reply["language"].as_str().map(str::to_string))
+        .filter(|language| !language.is_empty())
+}
+
 /// The user's locale (`en-US`), or `None` when it cannot be read. Settings →
-/// Transcription recommends a model by it on Windows (the Mac's default
-/// model follows the hardware instead).
+/// Transcription recommends a model by it on Windows.
 #[cfg(target_os = "windows")]
 pub(crate) fn system_language() -> Option<String> {
     use windows::Win32::Globalization::GetUserDefaultLocaleName;
