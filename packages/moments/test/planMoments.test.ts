@@ -13,7 +13,7 @@ import {
 } from "../src/index.js";
 import { chatJSON, MAX_COMPLETION_BYTES, withModelProvider } from "../src/llm.js";
 import { localPlannerRetry, parseLocalMoments } from "../src/generated/localMomentPlan.js";
-import { detectAnnotationSpans, detectFlareSpans } from "../src/generated/keyMomentsCursorContext.js";
+import { buildCursorEvidenceFromTrack, detectAnnotationSpans, detectFlareSpans } from "../src/generated/keyMomentsCursorContext.js";
 
 // The provider payload for the synthetic flare sample (27 s, see
 // fixtures/make-flare-sample.mjs), built the way a desktop app builds it.
@@ -129,6 +129,48 @@ describe("planMoments, rules only (no provider)", () => {
     expect(moments.some((m) => m.source === "click")).toBe(true);
     // No model ran, so nothing is a spoken cue.
     expect(moments.some((m) => m.source === "spoken")).toBe(false);
+  });
+});
+
+describe("click cluster labels", () => {
+  it("keeps the first observed label and splits when a later click has a different label", () => {
+    const evidence = buildCursorEvidenceFromTrack(
+      {
+        events: [
+          { kind: "down", time_ms: 1000, x: 100, y: 100 },
+          { kind: "down", time_ms: 1500, x: 105, y: 102 },
+          { kind: "down", time_ms: 1800, x: 102, y: 100 },
+          { kind: "down", time_ms: 2000, x: 102, y: 101 },
+        ],
+        click_elements: [
+          { time_ms: 1500, label: "Open" },
+          { time_ms: 2000, label: "Cancel" },
+        ],
+      },
+      { durationMs: 3000, frameWidth: null, frameHeight: null },
+    );
+
+    expect(evidence.clicks).toMatchObject([
+      { count: 3, label: "Open" },
+      { count: 1, label: "Cancel" },
+    ]);
+  });
+
+  it("adopts selector-only metadata from a merged click", () => {
+    const evidence = buildCursorEvidenceFromTrack(
+      {
+        events: [
+          { kind: "down", time_ms: 1000, x: 100, y: 100 },
+          { kind: "down", time_ms: 1500, x: 105, y: 102 },
+        ],
+        click_elements: [{ time_ms: 1500, selector: 'button[data-testid="save"]' }],
+      },
+      { durationMs: 3000, frameWidth: null, frameHeight: null },
+    );
+
+    expect(evidence.clicks).toMatchObject([
+      { count: 2, label: null, selector: 'button[data-testid="save"]' },
+    ]);
   });
 });
 
