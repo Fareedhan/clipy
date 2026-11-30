@@ -229,9 +229,21 @@ console.log(result.warnings);
 The returned session provides:
 
 - `startedAt`: Recording start time in epoch milliseconds.
-- `ended`: Promise that resolves when FFmpeg exits.
+- `ended`: Promise that resolves when FFmpeg exits on its own (e.g. `maxSeconds`), not when the recording is paused.
+- `pause()`: Ends the current video segment. FFmpeg cannot pause a screen grab, so the paused stretch is left out of the video and pointer samples taken while paused are dropped. Pausing an already-paused capture does nothing.
+- `resume()`: Records a new segment after `pause()`. `stop()` joins the segments into the output file. Does nothing if the capture is already recording.
 - `stop()`: Stops recording and returns the capture result.
 - `abort()`: Aborts recording and removes the output file.
+
+`durationMs` and the interaction times count only recorded time, so a pause adds nothing to either.
+
+```ts
+const session = await startCapture({ outPath: "./recordings/screen.mp4" });
+await session.pause();  // ends the current segment
+// ...time spent paused is excluded from the video...
+await session.resume(); // starts the next segment
+const result = await session.stop(); // joins the segments
+```
 
 **CaptureResult**
 

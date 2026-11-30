@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSampleLine, samplesToEvents, type PointerSample } from "../src/sidecar.js";
+import { parseSampleLine, samplesToEvents, samplesToEventsInSegments, type PointerSample } from "../src/sidecar.js";
 import { encodePowerShell, LINUX_POINTER_SCRIPT, MAC_POINTER_SCRIPT, windowsPointerScript } from "../src/scripts.js";
 
 const T0 = 1_700_000_000_000;
@@ -136,6 +136,140 @@ describe("samplesToEvents", () => {
         if (!released) expect(firstDown).toBeUndefined();
         else if (firstDown) expect(firstDown.time_ms).toBeGreaterThanOrEqual(released.t - T0);
       }
+    }
+  });
+});
+
+describe("samplesToEventsInSegments", () => {
+  it("matches samplesToEvents for a single segment", () => {
+    const samples = [s(-100, 5, 5, 1), s(0, 5, 5, 1), s(50, 7, 5, 0), s(120, 7, 5, 1), s(2000, 9, 9, 0)];
+    expect(samplesToEventsInSegments(samples, [{ startedAt: T0, endedAt: T0 + 500 }])).toEqual(samplesToEvents(samples, T0, T0 + 500));
+  });
+
+  it("drops samples taken while paused and shifts later ones onto the video clock", () => {
+    const events = samplesToEventsInSegments(
+      [s(0, 10, 10), s(500, 20, 20), s(1500, 99, 99), s(2500, 88, 88, 1), s(3200, 30, 30), s(3800, 40, 40)],
+      [
+        { startedAt: T0, endedAt: T0 + 1000, videoMs: 1000 },
+        { startedAt: T0 + 3000, endedAt: T0 + 4000, videoMs: 1000 },
+      ],
+    );
+    expect(events).toEqual([
+      { kind: "move", time_ms: 0, x: 10, y: 10 },
+      { kind: "move", time_ms: 500, x: 20, y: 20 },
+      { kind: "move", time_ms: 1200, x: 30, y: 30 },
+      { kind: "move", time_ms: 1800, x: 40, y: 40 },
+    ]);
+  });
+
+  it("uses each segment's real video length for the offsets, not the wall clock", () => {
+    // Segment 0 ran 1600 ms on the wall but 1770 ms of video, so the second
+    // segment must begin at 1770, not 1600.
+    const events = samplesToEventsInSegments(
+      [s(0, 1, 1), s(5500, 2, 2)],
+      [
+        { startedAt: T0, endedAt: T0 + 1600, videoMs: 1770 },
+        { startedAt: T0 + 5000, endedAt: T0 + 6600, videoMs: 1770 },
+      ],
+    );
+    expect(events.find((e) => e.x === 2)?.time_ms).toBe(1770 + 500);
+  });
+
+  it("falls back to the wall-clock span when a segment's video length is unknown", () => {
+    const events = samplesToEventsInSegments(
+      [s(0, 1, 1), s(3500, 2, 2)],
+      [
+        { startedAt: T0, endedAt: T0 + 1000 },
+        { startedAt: T0 + 3000, endedAt: T0 + 4000 },
+      ],
+    );
+    expect(events.find((e) => e.x === 2)?.time_ms).toBe(1000 + 500);
+  });
+
+  it("clamps events to maxDurationMs", () => {
+    const events = samplesToEventsInSegments(
+      [s(0, 1, 1), s(3900, 2, 2)],
+      [
+        { startedAt: T0, endedAt: T0 + 1000, videoMs: 1000 },
+        { startedAt: T0 + 3000, endedAt: T0 + 4000, videoMs: 1000 },
+      ],
+      1500,
+    );
+    expect(events.find((e) => e.x === 2)?.time_ms).toBe(1500);
+  });
+
+  it("keeps a button held across a pause and closes it when it is seen released", () => {
+    const events = samplesToEventsInSegments(
+      [s(200, 10, 10, 0), s(400, 10, 10, 1), s(1500, 50, 50, 0), s(3200, 60, 60, 0)],
+      [
+        { startedAt: T0, endedAt: T0 + 1000 },
+        { startedAt: T0 + 3000, endedAt: T0 + 4000 },
+      ],
+    );
+    expect(events).toEqual([
+      { kind: "move", time_ms: 200, x: 10, y: 10 },
+      { kind: "down", time_ms: 400, x: 10, y: 10, button: 1 },
+      { kind: "move", time_ms: 1200, x: 60, y: 60 },
+      { kind: "up", time_ms: 1200, x: 60, y: 60, button: 1 },
+    ]);
+  });
+
+  it("closes a button still held at the very end", () => {
+    const events = samplesToEventsInSegments(
+      [s(200, 10, 10, 0), s(3200, 20, 20, 1)],
+      [
+        { startedAt: T0, endedAt: T0 + 1000, videoMs: 1000 },
+        { startedAt: T0 + 3000, endedAt: T0 + 4000, videoMs: 1000 },
+      ],
+    );
+    expect(events).toEqual([
+      { kind: "move", time_ms: 200, x: 10, y: 10 },
+      { kind: "move", time_ms: 1200, x: 20, y: 20 },
+      { kind: "down", time_ms: 1200, x: 20, y: 20, button: 1 },
+      { kind: "up", time_ms: 2000, x: 20, y: 20, button: 1 },
+    ]);
+  });
+
+  it("returns nothing when there are no segments", () => {
+    expect(samplesToEventsInSegments([s(0, 1, 1)], [])).toEqual([]);
+  });
+
+  it("keeps times ordered, in range and button-paired across random pauses", () => {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    const pick = (n: number) => Math.floor(rnd() * n);
+    for (let run = 0; run < 300; run++) {
+      const segments: { startedAt: number; endedAt: number; videoMs: number }[] = [];
+      let clock = T0;
+      let total = 0;
+      const count = 1 + pick(4);
+      for (let i = 0; i < count; i++) {
+        const start = clock + (i === 0 ? 0 : 200 + pick(2000)); // a pause before every later segment
+        const wall = 300 + pick(2000);
+        const videoMs = Math.max(0, wall + pick(200) - 100); // video a little shorter or longer than the wall
+        segments.push({ startedAt: start, endedAt: start + wall, videoMs });
+        clock = start + wall;
+        total += videoMs;
+      }
+      const samples: PointerSample[] = [];
+      for (let i = pick(50); i >= 0; i--) samples.push({ t: T0 - 300 + pick(clock - T0 + 600), x: pick(1920), y: pick(1080), buttons: pick(8) });
+
+      const events = samplesToEventsInSegments(samples, segments, total);
+      const held = new Set<number>();
+      let previous = 0;
+      for (const e of events) {
+        expect(e.time_ms).toBeGreaterThanOrEqual(previous);
+        expect(e.time_ms).toBeLessThanOrEqual(total);
+        previous = e.time_ms;
+        if (e.kind === "down") {
+          expect(held.has(e.button!)).toBe(false);
+          held.add(e.button!);
+        } else if (e.kind === "up") {
+          expect(held.has(e.button!)).toBe(true);
+          held.delete(e.button!);
+        }
+      }
+      expect(held.size).toBe(0); // the last segment ended, so every down was closed
     }
   });
 });
