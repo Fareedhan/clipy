@@ -5,6 +5,7 @@ import fixture from "./fixtures/flare-sample.json" with { type: "json" };
 import {
   boundInteractions,
   describePlannerError,
+  isTransientPlannerError,
   LLMError,
   MAX_PLANNER_INTERACTIONS,
   MODEL_ERROR,
@@ -825,5 +826,52 @@ describe("flare pointer coordinates", () => {
     );
     const flare = v2(plan).find((m) => m.source === "flare");
     expect(flare).toMatchObject({ timestamp_ms: 620, frame_at_ms: 2881, x: 0.6, y: 0.2 });
+  });
+});
+
+describe("a provider that answers with a redirect", () => {
+  const realDelays = localPlannerRetry.delaysMs;
+  beforeEach(() => {
+    localPlannerRetry.delaysMs = [1, 1];
+  });
+  afterEach(() => {
+    localPlannerRetry.delaysMs = realDelays;
+  });
+
+  // An http:// base URL for a server that moved to https:// answers like this.
+  async function redirectingProvider() {
+    const seen = { requests: 0 };
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        seen.requests += 1;
+        res.writeHead(301, { Location: "https://example.invalid/v1/chat/completions" });
+        res.end();
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    return { baseUrl: `http://127.0.0.1:${port}/v1`, seen };
+  }
+
+  it("fails at once and says the provider redirected, instead of retrying it as a network error", async () => {
+    const { baseUrl, seen } = await redirectingProvider();
+    const error = await planMoments(payload(), { provider: { baseUrl, model: "test/model" } }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(LLMError);
+    expect(error).toMatchObject({ message: MODEL_ERROR.redirect, transient: false, upstreamStatus: 301 });
+    expect(isTransientPlannerError(error)).toBe(false);
+    expect(seen.requests).toBe(1);
+  });
+
+  it("falls back to rules only after the one request", async () => {
+    const { baseUrl, seen } = await redirectingProvider();
+    const { planner, modelFallback } = await planMoments(payload(), {
+      provider: { baseUrl, model: "test/model" },
+      onModelFailure: "rules",
+    });
+    expect(planner).toBe("rules");
+    expect(modelFallback).toBe("provider_error");
+    expect(seen.requests).toBe(1);
   });
 });
