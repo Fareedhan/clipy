@@ -226,11 +226,14 @@ function sayingSuffix(narration: string): string {
         ? `, while saying: "${narration.slice(0, 110)}${narration.length > 110 ? '…' : ''}"`
         : ' (no narration at this moment)';
 }
+function flareFrameMs(flare: FlareSpan, durationMs: number): number {
+    return Math.round(Math.min(Math.max(flare.startMs, flare.endMs - FLARE_TRAIL_LEAD_MS), durationMs));
+}
 function flarePosition(moves: readonly CursorMove[], atMs: number): {
     readonly x: number;
     readonly y: number;
 } | null {
-    return cursorPositionAt(moves, atMs, FLARE_SAMPLE_MAX_GAP_MS) ?? cursorPositionBefore(moves, atMs);
+    return cursorPositionBefore(moves, atMs);
 }
 export function fuseMoments(input: FuseInput): FusedMoment[] {
     const { deixis, clicks, moves, hovers, segments, durationMs, normalizeAt } = input;
@@ -266,7 +269,7 @@ export function fuseMoments(input: FuseInput): FusedMoment[] {
         }
         if (!best)
             return null;
-        const atMs = Math.max(best.startMs, best.endMs - FLARE_TRAIL_LEAD_MS);
+        const atMs = flareFrameMs(best, durationMs);
         const position = flarePosition(moves, atMs);
         if (!position)
             return null;
@@ -377,7 +380,7 @@ export function fuseMoments(input: FuseInput): FusedMoment[] {
         .sort((a, b) => b.endMs - b.startMs - (a.endMs - a.startMs) || a.startMs - b.startMs)
         .slice(0, flareBudget);
     for (const flare of standaloneFlares) {
-        const atMs = Math.min(Math.max(flare.startMs, flare.endMs - FLARE_TRAIL_LEAD_MS), durationMs);
+        const atMs = flareFrameMs(flare, durationMs);
         const position = flarePosition(moves, atMs);
         if (!position)
             continue;
@@ -395,7 +398,7 @@ export function fuseMoments(input: FuseInput): FusedMoment[] {
             x: norm.x,
             y: norm.y,
             confidence: 0.75,
-            frameAtMs: Math.round(atMs),
+            frameAtMs: atMs,
             interaction: true,
         });
     }
