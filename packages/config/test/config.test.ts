@@ -258,6 +258,63 @@ describe("transcription presets", () => {
     }
   });
 
+  const savedNonOpenAiCases: Array<[string, StoredTranscription]> = [
+    ["deepgram", { kind: "deepgram", apiKey: "dg-file-key", model: "nova-3" }],
+    ["local", { kind: "local", model: "english-fast" }],
+    ["assemblyai", { kind: "assemblyai", apiKey: "aai-file-key" }],
+    ["none", { kind: "none" }],
+  ];
+  it.each(savedNonOpenAiCases)("refuses CLIPY_TRANSCRIBE_BASE_URL when saved kind is %s", (kind, transcription) => {
+    saveConfig({ transcription }, env);
+    const error = errorOf(() => loadConfig({ ...env, CLIPY_TRANSCRIBE_BASE_URL: "http://127.0.0.1:8000/v1" }));
+    expect(error.message).toContain(`CLIPY_TRANSCRIBE_BASE_URL only applies to OpenAI-compatible transcription, not ${kind}.`);
+  });
+
+  it("lets env kind override saved kind when CLIPY_TRANSCRIBE_BASE_URL is set", () => {
+    saveConfig({ transcription: { kind: "deepgram", apiKey: "dg-file-key", model: "nova-3" } }, env);
+    expect(
+      loadConfig({
+        ...env,
+        CLIPY_TRANSCRIBE: "openai-compatible",
+        CLIPY_TRANSCRIBE_BASE_URL: "http://127.0.0.1:8000/v1",
+        CLIPY_TRANSCRIBE_MODEL: "whisper-1",
+      }).transcription,
+    ).toEqual({
+      kind: "openai-compatible",
+      baseUrl: "http://127.0.0.1:8000/v1",
+      apiKey: "",
+      model: "whisper-1",
+    });
+  });
+
+  it("keeps saved openai-compatible with CLIPY_TRANSCRIBE_BASE_URL", () => {
+    saveConfig({ transcription: { kind: "openai-compatible", baseUrl: "http://127.0.0.1:8000/v1", model: "custom-model", apiKey: "saved-key" } }, env);
+    expect(loadConfig({ ...env, CLIPY_TRANSCRIBE_BASE_URL: "http://127.0.0.1:9000/v1" }).transcription).toEqual({
+      kind: "openai-compatible",
+      baseUrl: "http://127.0.0.1:9000/v1",
+      apiKey: "",
+      model: "custom-model",
+    });
+  });
+
+  it("keeps default openai-compatible behaviour when no kind is set anywhere and base URL is given", () => {
+    const missing = { CLIPY_LOCAL_CONFIG: join(dir, "absent.json") };
+    expect(loadConfig({ ...missing, CLIPY_TRANSCRIBE_BASE_URL: "http://127.0.0.1:8000/v1" }).transcription).toEqual({
+      kind: "openai-compatible",
+      baseUrl: "http://127.0.0.1:8000/v1",
+      apiKey: "",
+      model: "english-fast",
+    });
+  });
+
+  it("never includes the API key in the error message or stack when refusing a base URL", () => {
+    const secret = "sk-secret-transcribe-key-xyz";
+    saveConfig({ transcription: { kind: "deepgram", apiKey: secret, model: "nova-3" } }, env);
+    const error = errorOf(() => loadConfig({ ...env, CLIPY_TRANSCRIBE_BASE_URL: "http://127.0.0.1:8000/v1" }));
+    expect(error.message).not.toContain(secret);
+    expect(error.stack ?? "").not.toContain(secret);
+  });
+
   it("picks the multilingual local model", () => {
     saveConfig({ transcription: { kind: "local", model: "multilingual" } }, env);
     expect(loadConfig(env).transcription).toEqual({ kind: "local", model: "multilingual" });
