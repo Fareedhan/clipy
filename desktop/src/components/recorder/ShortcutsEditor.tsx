@@ -14,7 +14,7 @@ import {
   type TalkSettingsDto,
 } from "../../lib/bridge";
 import { formatHotkey, hotkeyKeycaps as keycaps } from "../../lib/hotkey";
-import { Icon } from "./ui";
+import { Icon, Switch } from "./ui";
 
 /** Rows in order; label and hint are `desktop.shortcuts.rows.<action>`. */
 const ROWS: RecorderShortcutAction[] = [
@@ -27,8 +27,11 @@ const ROWS: RecorderShortcutAction[] = [
   "clipboard_history",
 ];
 
-const NAMED_TALK_KEYS = ["option", "right_option", "control", "fn", "right_shift"] as const;
+const NAMED_TALK_KEYS = ["option", "right_option", "control", "right_control", "fn", "right_shift"] as const;
 type NamedTalkKey = (typeof NAMED_TALK_KEYS)[number];
+/** The keys Windows names in words (`talk.keysWindows`); the Mac uses symbols. */
+const WINDOWS_TALK_KEYS = ["control", "right_control", "right_shift"] as const;
+type WindowsTalkKey = (typeof WINDOWS_TALK_KEYS)[number];
 
 /** Keycaps for a talk key: one key, held or pressed twice. Names from `talk.keys`. */
 function talkKeycaps(key: TalkKey, name: (key: NamedTalkKey) => string): string[] {
@@ -174,6 +177,21 @@ export function ShortcutsEditor({
       setError(null);
       try {
         await setTalkSettings(kind === "show" ? { key: "off" } : { dictateKey: "off" });
+      } catch (err) {
+        setError(String(err));
+      } finally {
+        talkChanged();
+      }
+    },
+    [talkChanged],
+  );
+
+  // Pause Music, Spotify or TV while a talk take runs. Off by default.
+  const savePauseMedia = useCallback(
+    async (pauseMedia: boolean) => {
+      setError(null);
+      try {
+        await setTalkSettings({ pauseMedia });
       } catch (err) {
         setError(String(err));
       } finally {
@@ -331,10 +349,14 @@ export function ShortcutsEditor({
         {field("stop", t("stopName"), stopHotkey)}
       </Row>
       {talk?.supported &&
-        (["show", "dictate"] as const).map((kind) => {
+        (talk.showSupported ? (["show", "dictate"] as const) : (["dictate"] as const)).map((kind) => {
           const key = kind === "show" ? talk.key : talk.dictateKey;
           const name = kind === "show" ? t("talk.label") : t("talk.dictateLabel");
-          const caps = talkKeycaps(key, (k) => t(`talk.keys.${k}`));
+          const caps = talkKeycaps(key, (k) =>
+            talk.platform === "windows" && (WINDOWS_TALK_KEYS as readonly string[]).includes(k)
+              ? t(`talk.keysWindows.${k as WindowsTalkKey}`)
+              : t(`talk.keys.${k}`),
+          );
           return (
             <Row key={kind} id={`${id}-${kind}`} label={name} hint={kind === "show" ? t("talk.hint") : t("talk.dictateHint")}>
               {keyField({
@@ -353,7 +375,9 @@ export function ShortcutsEditor({
           );
         })}
       {talk?.supported && (
-        <p className="px-5 pb-2 text-[12px] leading-snug text-ink-secondary">{t("talk.howTo")}</p>
+        <p className="px-5 pb-2 text-[12px] leading-snug text-ink-secondary">
+          {talk.platform === "windows" ? t("talk.howToWindows") : t("talk.howTo")}
+        </p>
       )}
       {/* Only when they apply: macOS's own use of Fn, and its dictation
           shortcut on a double Control press. */}
@@ -362,8 +386,22 @@ export function ShortcutsEditor({
         talk.fnUsage !== "nothing" && (
           <p className="px-5 pb-2 text-[12px] leading-snug text-flash-600">{tTalk("fnClash")}</p>
         )}
-      {talk?.supported && [talk.key, talk.dictateKey].includes("control") && (
+      {talk?.supported && talk.platform === "mac" && [talk.key, talk.dictateKey].includes("control") && (
         <p className="px-5 pb-2 text-[12px] leading-snug text-ink-secondary">{tTalk("controlHint")}</p>
+      )}
+      {talk?.supported && talk.pauseMediaSupported && (
+        <div className={`flex items-center gap-3 px-5 py-2 ${talk.key === "off" && talk.dictateKey === "off" ? "opacity-50" : ""}`}>
+          <div className="min-w-0 flex-1">
+            <div className="text-[14px] font-semibold leading-tight text-ink-text">{tTalk("pauseMedia.title")}</div>
+            <div className="text-[11px] leading-snug text-ink-secondary">{tTalk("pauseMedia.subtitle")}</div>
+          </div>
+          <Switch
+            checked={talk.pauseMedia}
+            disabled={talk.key === "off" && talk.dictateKey === "off"}
+            onChange={(on) => void savePauseMedia(on)}
+            label={tTalk("pauseMedia.title")}
+          />
+        </div>
       )}
       {ROWS.map((action) => {
         const current = rows.find((r) => r.action === action);

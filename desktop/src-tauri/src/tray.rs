@@ -173,6 +173,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 }
             }
             "whats_new" => crate::whats_new::open_from_menu(app),
+            "settings" => crate::settings_window::open_from_menu(app),
             "pointer" => crate::pointer::toggle_pointer_mode(app),
             "quit" => app.exit(0),
             other => tracing::warn!("unhandled tray menu id: {}", other),
@@ -420,6 +421,8 @@ fn build_menu<R: Runtime>(
     let quit = MenuItem::with_id(app, "quit", t("tray.quit"), true, None::<&str>)?;
     // Idle menu only: the window never opens over a recording flow.
     let whats_new = MenuItem::with_id(app, "whats_new", t("tray.whatsNew"), true, None::<&str>)?;
+    // Idle menu only, like What's New: the window never opens over a take.
+    let settings = MenuItem::with_id(app, "settings", t("tray.settings"), true, None::<&str>)?;
     // Idle menu only too: during a recording the recording's own Flare has
     // the overlay. The shortcut is shown, not bound: the pointer thread reads
     // the keys itself (`pointer.rs`).
@@ -471,6 +474,7 @@ fn build_menu<R: Runtime>(
             items.extend([
                 &open_window as &dyn tauri::menu::IsMenuItem<R>,
                 &open_recordings_folder,
+                &settings,
                 &whats_new,
             ]);
             items.extend([&separator as &dyn tauri::menu::IsMenuItem<R>, &quit]);

@@ -894,7 +894,7 @@ impl RecordingController {
         }
         ensure_recording_disk_space(&dir)?;
         let file_path = if mode == crate::types::RecordingMode::Local {
-            crate::local::start(app, dir.clone())?;
+            crate::local::start(app, dir.clone(), true)?;
             dir.join("recording.mp4")
         } else {
             dir.join(format!("{recording_id}.mp4"))
