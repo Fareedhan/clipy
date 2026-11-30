@@ -36,6 +36,7 @@ pub struct LocalRecordingDto {
     recorded_at_ms: u64,
     stage: String,
     message: String,
+    title: Option<String>,
     segments: Vec<TranscriptSegmentDto>,
     frames: Vec<FrameDto>,
     click_count: usize,
@@ -59,11 +60,11 @@ pub(super) fn recorded_at_ms(metadata: &Value, updated_at_ms: u64) -> u64 {
 }
 
 pub fn read<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<LocalRecordingDto> {
-    read_folder(id, super::directory(app, id)?)
+    let dir = super::directory(app, id)?;
+    read_in_dir(&dir, id)
 }
 
-/// The viewer's view of one recording folder.
-fn read_folder(id: &str, dir: PathBuf) -> Result<LocalRecordingDto> {
+pub(crate) fn read_in_dir(dir: &Path, id: &str) -> Result<LocalRecordingDto> {
     let status = read_json(&dir.join("status.json"));
     if status.is_null() {
         bail!("Recording not found on this Mac");
@@ -99,15 +100,17 @@ fn read_folder(id: &str, dir: PathBuf) -> Result<LocalRecordingDto> {
         .as_array()
         .map(|events| events.iter().filter(|e| e["kind"] == "down").count())
         .unwrap_or(0);
+    let title = super::normalized_title(dir);
     Ok(LocalRecordingDto {
         id: id.to_string(),
         video_path: dir.join("recording.mp4"),
         arec_path: dir.join("recording.arec"),
-        directory: dir,
+        directory: dir.to_path_buf(),
         duration_ms: metadata["duration_ms"].as_u64().unwrap_or(0),
         recorded_at_ms: recorded_at_ms(&metadata, status["updated_at_ms"].as_u64().unwrap_or(0)),
         stage: status["stage"].as_str().unwrap_or("").to_string(),
         message: status["message"].as_str().unwrap_or("").to_string(),
+        title,
         segments,
         frames,
         click_count,
@@ -237,7 +240,7 @@ mod tests {
             {"kind": "down"}, {"kind": "up"}, {"kind": "move"}, {"kind": "down"},
         ]}));
 
-        let recording = read_folder("rec", dir.clone()).unwrap();
+        let recording = read_in_dir(&dir, "rec").unwrap();
         assert_eq!(recording.id, "rec");
         assert_eq!(recording.video_path, dir.join("recording.mp4"));
         assert_eq!(recording.duration_ms, 61_000);
@@ -264,9 +267,9 @@ mod tests {
         let dir = root.path().to_path_buf();
         write(&dir, "status.json", json!({"updated_at_ms": 9_000, "stage": "failed", "message": "x"}));
         // No metadata.json yet (capture still stopping), then one without the field.
-        assert_eq!(read_folder("rec", dir.clone()).unwrap().recorded_at_ms, 9_000);
+        assert_eq!(read_in_dir(&dir, "rec").unwrap().recorded_at_ms, 9_000);
         write(&dir, "metadata.json", json!({"duration_ms": 1_000}));
-        let recording = read_folder("rec", dir.clone()).unwrap();
+        let recording = read_in_dir(&dir, "rec").unwrap();
         assert_eq!(recording.recorded_at_ms, 9_000);
         assert!(recording.segments.is_empty() && recording.frames.is_empty());
         assert_eq!(recording.click_count, 0);
@@ -275,6 +278,45 @@ mod tests {
     #[test]
     fn a_folder_without_status_is_not_a_recording() {
         let root = tempfile::tempdir().unwrap();
-        assert!(read_folder("rec", root.path().to_path_buf()).is_err());
+        assert!(read_in_dir(root.path(), "rec").is_err());
+    }
+
+    #[test]
+    fn viewer_reads_normalized_title_and_reflects_rename_and_clear() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "11111111-1111-4111-8111-111111111111";
+        std::fs::write(
+            dir.path().join("status.json"),
+            serde_json::to_vec(&json!({
+                "id": id,
+                "stage": "ready",
+                "message": "Ready",
+                "directory": dir.path(),
+                "updated_at_ms": 1700000000000_u64
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("recording.arec"), "# Local recording\n").unwrap();
+
+        let untitled = read_in_dir(dir.path(), id).unwrap();
+        assert_eq!(untitled.title, None);
+        assert_eq!(untitled.recorded_at_ms, 1700000000000);
+
+        super::super::rename_in_dir(dir.path(), false, "  Viewer\n  sync  ").unwrap();
+        let renamed = read_in_dir(dir.path(), id).unwrap();
+        assert_eq!(renamed.title.as_deref(), Some("Viewer sync"));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("recording.arec")).unwrap(),
+            "# Viewer sync\n"
+        );
+
+        super::super::rename_in_dir(dir.path(), false, "   ").unwrap();
+        let cleared = read_in_dir(dir.path(), id).unwrap();
+        assert_eq!(cleared.title, None);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("recording.arec")).unwrap(),
+            "# Local recording\n"
+        );
     }
 }

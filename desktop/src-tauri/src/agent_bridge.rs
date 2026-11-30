@@ -1197,6 +1197,7 @@ mod tests {
             expires_at_ms: None,
             recorded_at_ms: 0,
             arec_copied: false,
+            title: None,
         }
     }
 
