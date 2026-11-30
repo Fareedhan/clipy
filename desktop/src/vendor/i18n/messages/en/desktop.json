@@ -162,6 +162,9 @@
       "loading": "Loading settings…",
       "save": "Save",
       "saving": "Saving…",
+      "shortcuts": {
+        "clearLabel": "Clear shortcut {label}"
+      },
       "megabytes": "{mb} MB",
       "providers": {
         "none": "Rules only",
@@ -170,12 +173,15 @@
       "key": {
         "saved": "{label} saved",
         "replace": "Replace",
+        "replaceLabel": "Replace {label}",
         "optional": "{label} (optional)",
         "keep": "Keep the saved key",
+        "keepLabel": "Keep the saved key ({label})",
         "removeHint": "Leave empty and save to remove it."
       },
       "model": {
         "title": "Moment selection",
+        "saveLabel": "{action} moment selection",
         "subtitle": "Rules pick moments from your clicks, Flare and drawing. A model can also pick the moments you point out while talking.",
         "apiKey": "API key",
         "modelLabel": "Model",
@@ -189,6 +195,7 @@
       },
       "transcription": {
         "title": "Transcription",
+        "saveLabel": "{action} transcription",
         "macSubtitle": "On this Mac with Apple Speech, while you record. The audio never leaves this Mac.",
         "windowsSubtitle": "A downloaded model transcribes on this PC. A provider key sends the audio to that provider instead.",
         "apple": "On this Mac (Apple Speech)",
@@ -201,11 +208,18 @@
         "saved": "Saved. Used from the next recording."
       },
       "download": {
+        "models": {
+          "english-fast": "English, fast (Parakeet TDT-CTC 110M)",
+          "multilingual": "All languages (Whisper base)"
+        },
         "installed": "Downloaded. Transcribes on this {device}.",
         "verifying": "Checking the download…",
         "downloading": "Downloading {received} of {total}",
         "notDownloaded": "Not downloaded yet ({size}).",
-        "button": "Download"
+        "button": "Download",
+        "buttonLabel": "Download {label}",
+        "started": "Downloading {label}",
+        "milestone": "Downloading {label}, {percent, number, percent}"
       },
       "privacyNoticeMac": "With no model provider and Apple Speech, nothing leaves this {device}. A model provider receives the transcript text, click labels and a bounded sample of pointer and key events. A transcription key sends the audio to that provider.",
       "privacyNoticeWindows": "With no model provider and a downloaded transcription model, nothing leaves this {device}. A model provider receives the transcript text, click labels and a bounded sample of pointer and key events. A transcription key sends the audio to that provider.",
