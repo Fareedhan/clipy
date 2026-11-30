@@ -82,8 +82,8 @@ class StartError extends Error {
 }
 
 /** Spawn ffmpeg and wait until it is recording (or has failed). */
-async function launch(ffmpeg: string, args: string[], env: NodeJS.ProcessEnv): Promise<Launched> {
-  const child = trackChild(spawn(ffmpeg, args, { env, stdio: ["pipe", "ignore", "pipe"], windowsHide: true }));
+async function launch(ffmpeg: string, plan: CapturePlan, env: NodeJS.ProcessEnv): Promise<Launched> {
+  const child = trackChild(spawn(ffmpeg, buildFfmpegArgs(plan), { env, stdio: ["pipe", "ignore", "pipe"], windowsHide: true }));
   let stderr = "";
   let bannerAt: number | null = null;
   let onBanner: () => void = () => {};
@@ -118,8 +118,11 @@ async function launch(ffmpeg: string, args: string[], env: NodeJS.ProcessEnv): P
     child.kill("SIGKILL");
     throw new StartError(`ffmpeg did not start recording within ${START_TIMEOUT_MS / 1000} s`, stderr);
   }
-  const settled = await Promise.race([exited.then(() => "exit" as const), sleep(SETTLE_MS).then(() => "ok" as const)]);
-  if (settled === "exit") throw new StartError("ffmpeg stopped right after it started", stderr);
+  const earlyExit = await Promise.race([exited, sleep(SETTLE_MS).then(() => undefined)]);
+  // A duration-limited recording can finish successfully during the startup check.
+  if (earlyExit && (earlyExit.code !== 0 || plan.maxSeconds === undefined)) {
+    throw new StartError("ffmpeg stopped right after it started", stderr);
+  }
   return { child, startedAt: bannerAt ?? Date.now(), exited, stderr: () => stderr };
 }
 
@@ -452,7 +455,7 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
   let lastError: StartError | null = null;
   for (const { plan, label } of resolved.plans) {
     try {
-      launched = await launch(ffmpeg, buildFfmpegArgs(plan), platform === "linux" ? xEnv(env, xDisplay) : env);
+      launched = await launch(ffmpeg, plan, platform === "linux" ? xEnv(env, xDisplay) : env);
       if (lastError) warnings.push(`${resolved.plans[0].label} could not start, recorded with ${label} instead: ${tail(lastError.stderr, 2)}`);
       break;
     } catch (err) {

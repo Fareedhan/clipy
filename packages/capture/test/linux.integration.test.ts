@@ -154,6 +154,18 @@ describe.skipIf(!enabled)("Linux capture on a virtual display", () => {
     expect(decodes(out)).toBe(true);
   });
 
+  it("keeps a recording that reaches maxSeconds during startup", async () => {
+    const out = join(dir, "short-limited.mp4");
+    const session = await startCapture({ outPath: out, xDisplay: display.display, maxSeconds: 0.25 });
+    await session.ended;
+    const result = await session.stop();
+
+    expect(result.durationMs).toBeGreaterThan(0);
+    expect(result.durationMs).toBeLessThan(350);
+    expect(result.warnings).toEqual([]);
+    expect(decodes(out)).toBe(true);
+  });
+
   it("leaves a playable file when ffmpeg is killed outright", async () => {
     const out = join(dir, "crash.mp4");
     const args = buildFfmpegArgs({ video: { backend: "x11grab", xDisplay: display.display }, fps: 30, encoder: "libx264", output: out });
