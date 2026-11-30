@@ -127,7 +127,7 @@ pub(crate) fn transcribe(
     let http = client()?;
     let verbose = supports_verbose_json(model);
     let response_format = if verbose { "verbose_json" } else { "json" };
-    let (segments, language) = run_in_pieces(input, target_sec, max_sec, |wav, dur_sec| {
+    let (segments, language, gaps) = run_in_pieces(input, target_sec, max_sec, |wav, dur_sec| {
         let silences = edge_silences_from_wav(&wav);
         let mut form = Form::new()
             .part(
@@ -167,7 +167,7 @@ pub(crate) fn transcribe(
         segments,
         engine: engine_name(PROVIDER, Some(model)),
         language,
-        gaps: Vec::new(),
+        gaps,
     })
 }
 
