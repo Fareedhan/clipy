@@ -5,7 +5,8 @@
 //!
 //! Default model by hardware (`transcription_choice`):
 //! Parakeet English (TDT 0.6B v2) on the Neural Engine on Apple silicon
-//! (`parakeet_ane`, through FluidAudio), the Parakeet 110M transducer
+//! (`parakeet_ane`, through FluidAudio), Parakeet Ultra there instead on a
+//! Mac in one of v3's other 24 languages, the Parakeet 110M transducer
 //! `english-words` anywhere else. Settings lists it first, marked
 //! Recommended, then the other models this Mac can run (Parakeet English,
 //! Parakeet in 25 languages and Parakeet Ultra on the Neural Engine, Whisper
@@ -80,7 +81,8 @@ pub struct ModelDto {
     size_bytes: u64,
     installed: bool,
     downloading: bool,
-    /// The default model for this Mac (by hardware), marked Recommended.
+    /// The default model for this Mac (by hardware, and language on Apple
+    /// silicon), marked Recommended.
     recommended: bool,
     /// The model hears the dictionary while it transcribes (vocabulary
     /// boosting or a prompt), not only through the spelling pass afterwards.
@@ -504,11 +506,24 @@ mod imp {
         }
     }
 
-    /// The default model here: on the Mac by hardware, the one that
-    /// downloads by itself and that Settings marks Recommended.
+    /// The Mac's first preferred language, read once per launch: the
+    /// default model depends on it (`transcription_choice::recommended`),
+    /// and it is asked for on every Settings and status read.
+    #[cfg(target_os = "macos")]
+    fn mac_language() -> Option<&'static str> {
+        static LANGUAGE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        LANGUAGE
+            .get_or_init(crate::local::system_language)
+            .as_deref()
+    }
+
+    /// The default model here: on the Mac by hardware and, on Apple
+    /// silicon, the Mac's language (Parakeet Ultra for v3's languages other
+    /// than English). The one that downloads by itself and that Settings
+    /// marks Recommended.
     #[cfg(target_os = "macos")]
     fn recommended_model() -> Option<ChosenModel> {
-        choice::recommended(engines()).and_then(ChosenModel::parse)
+        choice::recommended(engines(), mac_language()).and_then(ChosenModel::parse)
     }
 
     /// The model Windows Settings recommends, by the PC's language
@@ -525,7 +540,7 @@ mod imp {
     /// build can run it.
     #[cfg(target_os = "macos")]
     fn listed(in_use: Option<&str>) -> Vec<String> {
-        choice::listed(engines(), in_use)
+        choice::listed(engines(), mac_language(), in_use)
     }
 
     #[cfg(target_os = "windows")]

@@ -3,11 +3,15 @@
 //! a finished download becomes the engine. Pure std, no Tauri, so it is tested anywhere:
 //! `rustc --edition 2021 --test transcription_choice.rs`.
 //!
-//! The default model follows the hardware, not the Mac's language.
+//! The default model follows the hardware, and on Apple silicon the Mac's
+//! language too: the most accurate model for that language is the default.
 //!
 //! - Apple silicon with the Neural Engine library (macOS 14+, a build that
 //!   bundles `libClipyParakeet.dylib`): Parakeet TDT 0.6B v2, "Parakeet
-//!   English (Neural Engine)", whatever the Mac's language.
+//!   English (Neural Engine)", on an English Mac and on a Mac in a language
+//!   Parakeet does not transcribe. On a Mac in one of the other 24 languages
+//!   Parakeet v3 transcribes ([`PARAKEET_V3_LANGUAGES`]), Parakeet Ultra,
+//!   where the library knows it, else v2 as before.
 //! - Anything else (Intel, macOS before 14, a build without the library):
 //!   the Parakeet 110M transducer `english-words`, which listens for the
 //!   dictionary words as hotwords.
@@ -29,6 +33,15 @@
 //! transducer (`english-words`) got 76% of the dictionary words right with
 //! the spelling pass against 64% for `english-fast`, at the same size and
 //! word error rate, so it is the default where the Neural Engine cannot run.
+//!
+//! Benchmark, 2026-11-30 (LibriSpeech test-clean, two 5-minute and three
+//! 30 s clips, CPU int8 builds, 15 s windows started at quiet points the
+//! way FluidAudio does): v2 2.3 to 3.2% word error rate, Ultra 0 to 4.2%
+//! with no dropped sentences, v3 up to 12.5% (it dropped a stretch of one
+//! 5-minute clip). FluidAudio's own numbers for the Core ML builds agree:
+//! Ultra 2.13% against v3's 2.27% on test-clean, and 11.7% against 14.8%
+//! across 24 FLEURS languages, at the same speed. So English keeps v2, and
+//! Ultra replaces v2 for v3's other languages, which v2 cannot transcribe.
 //!
 //! Windows ([`recommended_windows`], [`listed_windows`]) follows the PC's
 //! language, and has no Neural Engine and no whisper.cpp, so it runs the
@@ -78,14 +91,41 @@ pub struct Engines {
     pub whisper_small: bool,
 }
 
-/// The default model for this Mac, the one that downloads by itself, or
-/// `None` when only Apple Speech can run here. Parakeet English on the
-/// Neural Engine where it runs, else the Parakeet 110M transducer, else
-/// Whisper small (a build with neither, which no release ships).
+/// The languages Parakeet TDT 0.6B v3, and so Parakeet Ultra, transcribes,
+/// as ISO 639-1 codes: Bulgarian, Croatian, Czech, Danish, Dutch, English,
+/// Estonian, Finnish, French, German, Greek, Hungarian, Italian, Latvian,
+/// Lithuanian, Maltese, Polish, Portuguese, Romanian, Slovak, Slovenian,
+/// Spanish, Swedish, Russian and Ukrainian. From NVIDIA's model card
+/// (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3, checked 2026-11-29).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn recommended(engines: Engines) -> Option<&'static str> {
+pub const PARAKEET_V3_LANGUAGES: [&str; 25] = [
+    "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",
+    "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
+];
+
+/// Whether the Mac's language (`None` when unreadable) is one Parakeet v3
+/// and Ultra transcribe other than English, where Ultra beats v2.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn ultra_language(language: Option<&str>) -> bool {
+    primary_subtag(language)
+        .is_some_and(|primary| primary != "en" && PARAKEET_V3_LANGUAGES.contains(&primary.as_str()))
+}
+
+/// The default model for this Mac, the one that downloads by itself, or
+/// `None` when only Apple Speech can run here. `language` is the Mac's
+/// first preferred language (`None` when unreadable, read as English).
+/// Parakeet on the Neural Engine where it runs (Ultra for v3's languages
+/// other than English, where the library knows it, else English v2), else
+/// the Parakeet 110M transducer, else Whisper small (a build with neither,
+/// which no release ships).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn recommended(engines: Engines, language: Option<&str>) -> Option<&'static str> {
     if engines.neural_engine {
-        Some(PARAKEET_ANE_EN)
+        if engines.ultra && ultra_language(language) {
+            Some(PARAKEET_ANE_ULTRA)
+        } else {
+            Some(PARAKEET_ANE_EN)
+        }
     } else if engines.sherpa {
         Some(ENGLISH_WORDS)
     } else if engines.whisper_small {
@@ -97,7 +137,7 @@ pub fn recommended(engines: Engines) -> Option<&'static str> {
 
 /// The primary subtag of a system language tag (`en` for `en-US`, `zh` for
 /// `zh-Hans-CN`), lowercase, or `None` when the tag is missing or blank.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 fn primary_subtag(language: Option<&str>) -> Option<String> {
     let language = language.map(str::trim).filter(|l| !l.is_empty())?;
     Some(
@@ -137,9 +177,9 @@ const WINDOWS_MODELS: [&str; 3] = [PARAKEET_EN, ENGLISH_WORDS, MULTILINGUAL];
 /// English, Parakeet in 25 languages and Parakeet Ultra where the Neural
 /// Engine runs (Ultra only where the library knows it), Whisper small where
 /// the build has it, and the Parakeet 110M word-list model where the
-/// sherpa-onnx models run. The default itself is left out here.
+/// sherpa-onnx models run. The default for `language` is left out here.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn others(engines: Engines) -> Vec<&'static str> {
+pub fn others(engines: Engines, language: Option<&str>) -> Vec<&'static str> {
     let mut out = Vec::new();
     if engines.neural_engine {
         out.push(PARAKEET_ANE_EN);
@@ -154,7 +194,7 @@ pub fn others(engines: Engines) -> Vec<&'static str> {
     if engines.sherpa {
         out.push(ENGLISH_WORDS);
     }
-    let default_model = recommended(engines);
+    let default_model = recommended(engines, language);
     out.retain(|model| Some(*model) != default_model);
     out
 }
@@ -163,10 +203,15 @@ pub fn others(engines: Engines) -> Vec<&'static str> {
 /// models this Mac can run, then the model in use when it is none of those
 /// (an earlier choice, now hidden), so it keeps working and can be switched
 /// away from. `in_use` is the model transcripts are written with right now
-/// (installed and chosen), `None` for Apple Speech.
+/// (installed and chosen), `None` for Apple Speech. `language` is the
+/// Mac's, as for [`recommended`].
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn listed(engines: Engines, in_use: Option<&str>) -> Vec<String> {
-    list(recommended(engines), &others(engines), in_use)
+pub fn listed(engines: Engines, language: Option<&str>, in_use: Option<&str>) -> Vec<String> {
+    list(
+        recommended(engines, language),
+        &others(engines, language),
+        in_use,
+    )
 }
 
 /// Windows Settings' rows: the model recommended for the PC's language,
@@ -222,6 +267,9 @@ pub fn select_after_download(was_installed: bool, engine_chosen_meanwhile: bool)
 mod tests {
     use super::*;
 
+    /// An English Mac.
+    const EN: Option<&str> = Some("en-US");
+
     /// An Apple silicon release build on macOS 14 or later.
     const APPLE_SILICON: Engines = Engines {
         neural_engine: true,
@@ -239,35 +287,93 @@ mod tests {
 
     #[test]
     fn apple_silicon_defaults_to_parakeet_english_on_the_neural_engine() {
-        assert_eq!(recommended(APPLE_SILICON), Some(PARAKEET_ANE_EN));
+        assert_eq!(recommended(APPLE_SILICON, EN), Some(PARAKEET_ANE_EN));
+    }
+
+    #[test]
+    fn ultra_is_the_default_for_v3s_other_languages() {
+        for language in ["de-DE", "fr-FR", "es_ES", "pt-BR", "pl", "UK-ua"] {
+            assert_eq!(
+                recommended(APPLE_SILICON, Some(language)),
+                Some(PARAKEET_ANE_ULTRA),
+                "{language}"
+            );
+        }
+        // English, an unknown language and languages Parakeet does not
+        // transcribe keep v2.
+        for language in [
+            Some("en-GB"),
+            None,
+            Some(" "),
+            Some("hi-IN"),
+            Some("ja-JP"),
+            Some("zh-Hans-CN"),
+        ] {
+            assert_eq!(
+                recommended(APPLE_SILICON, language),
+                Some(PARAKEET_ANE_EN),
+                "{language:?}"
+            );
+        }
+        // Without the Neural Engine nothing changes by language.
+        assert_eq!(recommended(INTEL, Some("de-DE")), Some(ENGLISH_WORDS));
+    }
+
+    #[test]
+    fn a_library_without_ultra_keeps_v2_for_every_language() {
+        let older_library = Engines {
+            ultra: false,
+            ..APPLE_SILICON
+        };
+        assert_eq!(
+            recommended(older_library, Some("de-DE")),
+            Some(PARAKEET_ANE_EN)
+        );
+        assert!(!listed(older_library, Some("de-DE"), None)
+            .iter()
+            .any(|m| m == PARAKEET_ANE_ULTRA));
+    }
+
+    #[test]
+    fn a_german_mac_lists_ultra_first_then_the_rest_once() {
+        assert_eq!(
+            listed(APPLE_SILICON, Some("de-DE"), None),
+            [
+                PARAKEET_ANE_ULTRA,
+                PARAKEET_ANE_EN,
+                PARAKEET_ANE_MULTILINGUAL,
+                WHISPER_SMALL,
+                ENGLISH_WORDS
+            ]
+        );
     }
 
     #[test]
     fn without_the_neural_engine_the_default_is_the_word_list_model() {
-        assert_eq!(recommended(INTEL), Some(ENGLISH_WORDS));
+        assert_eq!(recommended(INTEL, EN), Some(ENGLISH_WORDS));
         let no_whisper_small = Engines {
             whisper_small: false,
             ..INTEL
         };
-        assert_eq!(recommended(no_whisper_small), Some(ENGLISH_WORDS));
+        assert_eq!(recommended(no_whisper_small, EN), Some(ENGLISH_WORDS));
     }
 
     #[test]
     fn a_build_with_only_apple_speech_has_no_default() {
-        assert_eq!(recommended(Engines::default()), None);
-        assert!(listed(Engines::default(), None).is_empty());
+        assert_eq!(recommended(Engines::default(), EN), None);
+        assert!(listed(Engines::default(), EN, None).is_empty());
         let whisper_only = Engines {
             whisper_small: true,
             ..Engines::default()
         };
-        assert_eq!(recommended(whisper_only), Some(WHISPER_SMALL));
-        assert_eq!(listed(whisper_only, None), [WHISPER_SMALL]);
+        assert_eq!(recommended(whisper_only, EN), Some(WHISPER_SMALL));
+        assert_eq!(listed(whisper_only, EN, None), [WHISPER_SMALL]);
     }
 
     #[test]
     fn apple_silicon_lists_the_default_then_every_other_model() {
         assert_eq!(
-            listed(APPLE_SILICON, None),
+            listed(APPLE_SILICON, EN, None),
             [
                 PARAKEET_ANE_EN,
                 PARAKEET_ANE_MULTILINGUAL,
@@ -284,19 +390,21 @@ mod tests {
             ultra: false,
             ..APPLE_SILICON
         };
-        assert!(!listed(older_library, None)
+        assert!(!listed(older_library, EN, None)
             .iter()
             .any(|m| m == PARAKEET_ANE_ULTRA));
-        assert_eq!(recommended(older_library), Some(PARAKEET_ANE_EN));
+        assert_eq!(recommended(older_library, EN), Some(PARAKEET_ANE_EN));
     }
 
     #[test]
     fn the_default_is_never_listed_twice() {
         for engines in [APPLE_SILICON, INTEL] {
-            let models = listed(engines, None);
-            let default_model = recommended(engines).unwrap();
-            assert_eq!(models[0], default_model);
-            assert_eq!(models.iter().filter(|m| *m == default_model).count(), 1);
+            for language in [EN, Some("de-DE"), Some("ja-JP")] {
+                let models = listed(engines, language, None);
+                let default_model = recommended(engines, language).unwrap();
+                assert_eq!(models[0], default_model);
+                assert_eq!(models.iter().filter(|m| *m == default_model).count(), 1);
+            }
         }
     }
 
@@ -353,8 +461,8 @@ mod tests {
 
     #[test]
     fn intel_lists_the_word_list_model_then_whisper_small() {
-        assert_eq!(listed(INTEL, None), [ENGLISH_WORDS, WHISPER_SMALL]);
-        assert!(!listed(INTEL, None)
+        assert_eq!(listed(INTEL, EN, None), [ENGLISH_WORDS, WHISPER_SMALL]);
+        assert!(!listed(INTEL, EN, None)
             .iter()
             .any(|m| m == PARAKEET_ANE_MULTILINGUAL));
     }
@@ -362,15 +470,15 @@ mod tests {
     #[test]
     fn english_fast_is_never_offered_but_an_earlier_choice_stays_listed() {
         for engines in [APPLE_SILICON, INTEL] {
-            assert_ne!(recommended(engines), Some(ENGLISH_FAST));
-            assert!(!others(engines).contains(&ENGLISH_FAST));
+            assert_ne!(recommended(engines, EN), Some(ENGLISH_FAST));
+            assert!(!others(engines, EN).contains(&ENGLISH_FAST));
         }
         assert_eq!(
-            listed(INTEL, Some(ENGLISH_FAST)),
+            listed(INTEL, EN, Some(ENGLISH_FAST)),
             [ENGLISH_WORDS, WHISPER_SMALL, ENGLISH_FAST]
         );
         assert_eq!(
-            listed(APPLE_SILICON, Some(MULTILINGUAL)),
+            listed(APPLE_SILICON, EN, Some(MULTILINGUAL)),
             [
                 PARAKEET_ANE_EN,
                 PARAKEET_ANE_MULTILINGUAL,
@@ -391,9 +499,9 @@ mod tests {
             WHISPER_SMALL,
             ENGLISH_WORDS,
         ];
-        assert_eq!(listed(APPLE_SILICON, Some(WHISPER_SMALL)), all);
-        assert_eq!(listed(APPLE_SILICON, Some(PARAKEET_ANE_EN)), all);
-        assert_eq!(listed(APPLE_SILICON, Some(PARAKEET_ANE_ULTRA)), all);
+        assert_eq!(listed(APPLE_SILICON, EN, Some(WHISPER_SMALL)), all);
+        assert_eq!(listed(APPLE_SILICON, EN, Some(PARAKEET_ANE_EN)), all);
+        assert_eq!(listed(APPLE_SILICON, EN, Some(PARAKEET_ANE_ULTRA)), all);
     }
 
     #[test]

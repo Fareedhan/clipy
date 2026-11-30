@@ -28,13 +28,14 @@ Tools only, `scripts/tauri-local.mjs` and `scripts/test-rust.sh` automatically
 use `scripts/xcodebuild-cidre-shims.sh`). On Windows, use Visual Studio Build
 Tools 2022 with the **Desktop development with C++** workload and a Windows 10
 or 11 SDK. You also need LLVM 18 and FFmpeg 7 shared libraries; the
-reproducible setup is below.
+reproducible setup is below. Linux compiles but does not record yet (see
+[Linux](#linux)).
 
 ```bash
 cd desktop
 pnpm install --frozen-lockfile
 pnpm tauri:icon       # once: generates the app icons from src-tauri/app-icon.svg
-pnpm setup:native-deps  # macOS, once: downloads the FFmpeg framework
+pnpm setup:native-deps  # once: macOS downloads the FFmpeg framework, Linux links the system FFmpeg
 pnpm tauri:dev        # run it
 pnpm tauri:build      # build the app bundle or installer
 ```
@@ -83,33 +84,27 @@ The recorder encodes through FFmpeg 7.
   and copies the DLLs beside the installed app. If bindgen still reports that
   it cannot find `libclang.dll`, open a new terminal or set
   `LIBCLANG_PATH=C:\Program Files\LLVM\bin`.
+- Linux: the distribution's FFmpeg development files (FFmpeg 6.1 on Ubuntu
+  24.04 is enough to compile). `pnpm setup:native-deps` links them into
+  `src-tauri/target/native-deps/`.
 
-### Compile-check on Linux
+### Linux
 
-Ubuntu 24.04 can compile Clipy Local. Screen, camera and audio recording in
-the desktop app are not supported on Linux yet. From the repository root:
+Clipy Local compiles on Linux, and CI checks it on Ubuntu 24.04, but it does
+not record there yet: starting a recording says so. On Ubuntu 24.04, install
+Tauri's prerequisites, ALSA and FFmpeg's development files:
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y --no-install-recommends \
-  build-essential pkg-config libclang-dev libwebkit2gtk-4.1-dev \
-  libayatana-appindicator3-dev libxdo-dev libssl-dev librsvg2-dev \
-  libavcodec-dev libavformat-dev libavutil-dev libavdevice-dev \
-  libavfilter-dev libswscale-dev libswresample-dev
-
-cd desktop
-pnpm install --frozen-lockfile
+sudo apt-get install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+  libayatana-appindicator3-dev librsvg2-dev libasound2-dev \
+  libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev \
+  libavutil-dev libswresample-dev libswscale-dev
 pnpm setup:native-deps
-pnpm tauri:icon
-pnpm run build
-cd src-tauri
-cargo check --locked
+(cd src-tauri && cargo check --locked)
 ```
 
-The pinned FFmpeg bindings compile against Ubuntu's FFmpeg 6.1 development
-packages. `setup:native-deps` uses `pkg-config` to point the build at the
-installed headers and libraries. The compile check needs no speech engine,
-model downloads or Windows segmentation assets.
+You also need a C toolchain, `pkg-config` and `clang` (for bindgen), which
+`build-essential`, `pkg-config` and `clang` provide.
 
 ### macOS permissions
 

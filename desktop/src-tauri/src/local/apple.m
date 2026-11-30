@@ -87,6 +87,13 @@ static NSDictionary *Run(NSDictionary *input, NSError **error) {
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
         return @{};
     }
+    // The Mac's first preferred language (`en-US`), for the default
+    // transcription model. Reads a preference only.
+    if ([op isEqual:@"language"]) {
+        NSString *language = [NSLocale preferredLanguages].firstObject;
+        if (language.length == 0) language = [NSLocale currentLocale].languageCode;
+        return @{@"language": language ?: @""};
+    }
     if ([op isEqual:@"trash"]) {
         if (![[NSFileManager defaultManager] trashItemAtURL:[NSURL fileURLWithPath:input[@"directory"]] resultingItemURL:nil error:error]) return nil;
         return @{};
