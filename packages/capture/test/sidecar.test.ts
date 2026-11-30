@@ -37,6 +37,17 @@ describe("samplesToEvents", () => {
     ]);
   });
 
+  it("keeps the last known position when the recording falls between polls", () => {
+    const afterEnd = s(40, 99, 99);
+    const events = samplesToEvents([afterEnd, s(-10, 30, 40, 1), s(-60, 10, 20)], T0, T0 + 20);
+    expect(events).toEqual([{ kind: "move", time_ms: 0, x: 30, y: 40 }]);
+    expect(samplesToEvents([afterEnd], T0, T0 + 20)).toEqual([]);
+  });
+
+  it("emits nothing when the recording ends before it starts", () => {
+    expect(samplesToEvents([s(-10, 30, 40)], T0, T0 - 1)).toEqual([]);
+  });
+
   it("turns button state changes into down and up with buttons 1 (left), 2 (right), 3 (middle)", () => {
     const events = samplesToEvents(
       [s(0, 100, 100), s(50, 100, 100, 1), s(100, 100, 100, 1), s(150, 104, 100, 0), s(200, 104, 100, 2), s(250, 104, 100, 6), s(300, 104, 100, 0)],
