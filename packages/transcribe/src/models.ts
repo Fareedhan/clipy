@@ -116,6 +116,7 @@ export const LOCAL_MODELS: Record<LocalModelId, LocalModel> = {
 };
 
 const MARKER = ".installed.json";
+const TERMINATE_GRACE_MS = 1000;
 
 /** Read an env var, treating an empty or blank value as unset. */
 function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
@@ -491,15 +492,25 @@ export async function extractArchiveMembers(
     temp: join(outDir, `.${member.path}.${randomBytes(4).toString("hex")}.tmp`),
   }));
   try {
+    const cancel = new Int32Array(new SharedArrayBuffer(4));
     const worker = new Worker(new URL("./tar.mjs", import.meta.url), {
-      workerData: { archivePath, members: staged },
+      workerData: { archivePath, members: staged, cancel },
       execArgv: [],
     });
     await new Promise<void>((resolve, reject) => {
       let failure: Error | undefined;
-      const abort = () => { void worker.terminate(); };
+      let terminateTimer: ReturnType<typeof setTimeout> | undefined;
+      const abort = () => {
+        Atomics.store(cancel, 0, 1);
+        if (!terminateTimer) {
+          terminateTimer = setTimeout(() => void worker.terminate(), TERMINATE_GRACE_MS);
+          terminateTimer.unref();
+        }
+      };
       signal?.addEventListener("abort", abort, { once: true });
-      worker.once("message", (result: { checksum?: string; missing?: string[] }) => {
+      if (signal?.aborted) abort();
+      worker.once("message", (result: { checksum?: string; missing?: string[]; aborted?: boolean }) => {
+        if (result.aborted) return;
         if (result.checksum) failure = new ChecksumError(`${label} (${result.checksum})`);
         else if (result.missing?.length) failure = new Error(`The ${label} archive is missing ${result.missing.join(", ")}`);
       });
@@ -508,6 +519,7 @@ export async function extractArchiveMembers(
       });
       // Wait for exit even on cancellation, so Windows can remove closed staging files.
       worker.once("exit", (code) => {
+        clearTimeout(terminateTimer);
         signal?.removeEventListener("abort", abort);
         if (signal?.aborted) reject(cancelled());
         else if (failure) reject(failure);
@@ -556,6 +568,14 @@ export async function downloadModel(
     options.onProgress?.(1);
     return status.dir;
   }
+  if (options.signal?.aborted) {
+    try {
+      options.onProgress?.(0);
+    } catch {
+      // Already aborted: match try/catch behavior by surfacing AbortError.
+    }
+    throw cancelled();
+  }
   await mkdir(root, { recursive: true });
   const stage = await claimStage(root, model);
   activeStages.add(stage);
@@ -569,7 +589,6 @@ export async function downloadModel(
   };
   try {
     options.onProgress?.(0);
-    if (options.signal?.aborted) throw cancelled();
     for (const f of spec.files) {
       const dest = join(stage, f.path);
       // A file only gets its final name once it has verified; check it again
