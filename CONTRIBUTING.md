@@ -91,10 +91,12 @@ next sync keeps it.
 ## Desktop app
 
 You need Rust 1.88 or newer, Node.js 20.19 or newer and pnpm. On macOS, Xcode or
-the Command Line Tools. On Windows, use Visual Studio Build Tools 2022 with the
-Desktop development with C++ workload, LLVM 18.1.8 and the pinned shared
-FFmpeg 7 build with `FFMPEG_DIR` pointing at it. The exact PowerShell setup and
-troubleshooting notes are in [desktop/README.md](desktop/README.md).
+the Command Line Tools (the desktop scripts automatically use
+`desktop/scripts/xcodebuild-cidre-shims.sh` when full Xcode is not installed).
+On Windows, use Visual Studio Build Tools 2022 with the Desktop development
+with C++ workload, LLVM 18.1.8 and the pinned shared FFmpeg 7 build with
+`FFMPEG_DIR` pointing at it. The exact PowerShell setup and troubleshooting
+notes are in [desktop/README.md](desktop/README.md).
 
 ```bash
 cd desktop
