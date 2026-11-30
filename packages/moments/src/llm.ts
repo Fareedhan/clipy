@@ -116,7 +116,24 @@ const FIRST_FENCE = /```(?:json)?\s*([\s\S]*?)\s*`{3,}[^\S\n]*(?:\n|$)/i;
 const FIRST_FENCE_INLINE = /```(?:json)?\s*([\s\S]*?)\s*```/i;
 
 /**
- * The JSON inside a ```json fence, or the text itself:
+ * The answer after any `<think>` reasoning it opens with, or the text itself
+ * when there is none. Reasoning that never ends leaves no answer, so a draft
+ * in it is not read as one.
+ */
+function afterReasoning(text: string): string {
+  let answer = text;
+  for (;;) {
+    const trimmed = answer.trimStart();
+    if (!trimmed.startsWith("<think>")) return answer;
+    const end = trimmed.indexOf("</think>");
+    if (end < 0) return "";
+    answer = trimmed.slice(end + "</think>".length);
+  }
+}
+
+/**
+ * The JSON inside a ```json fence, or the text itself, after any `<think>`
+ * reasoning the answer opens with:
  * - the whole answer is one fence: its inside;
  * - the answer starts with `{` or `[`: plain JSON, unchanged (even when a
  *   string in it holds backticks);
@@ -128,7 +145,8 @@ const FIRST_FENCE_INLINE = /```(?:json)?\s*([\s\S]*?)\s*```/i;
  * strip_code_fence in the Rust crate (clipy-local-moments) does the same; both
  * are tested against one list of cases in its tests/code-fences.json.
  */
-export function stripCodeFence(text: string): string {
+export function stripCodeFence(answer: string): string {
+  const text = afterReasoning(answer);
   const whole = WHOLE_FENCE.exec(text);
   if (whole) return whole[1];
   if (/^\s*[{[]/.test(text)) return text;
