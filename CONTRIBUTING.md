@@ -75,6 +75,8 @@ pnpm run typecheck
 pnpm test
 ```
 
+If Windows PowerShell blocks `pnpm` because it is running the `pnpm.ps1` shim, use `pnpm.cmd` for the same commands.
+
 The capture package's real-recording tests run only on Linux with Xvfb and an
 ffmpeg that has x11grab and libx264 (`sudo apt-get install ffmpeg xvfb xauth
 libxtst6`); elsewhere they are skipped and the rest of the suite still runs.
