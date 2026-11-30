@@ -136,6 +136,29 @@ describe("Windows parsers", () => {
   it("reads dshow audio devices in the older sectioned format", () => {
     expect(parseDshowAudioDevices(DSHOW_LEGACY)).toEqual(["Microphone (USB Audio)"]);
   });
+
+  it("does not treat words in a device name as DirectShow headers or aliases", () => {
+    const modern = [
+      '[dshow @ 1] "Backup mic (alternative name)" (audio)',
+      '[dshow @ 1]   Alternative name "@device_cm_1"',
+      '[dshow @ 1] "Mic [1] Alternative name" (audio)',
+      '[dshow @ 1]   Alternative name "@device_cm_2"',
+    ].join("\r\n");
+    expect(parseDshowAudioDevices(modern)).toEqual([
+      "Backup mic (alternative name)",
+      "Mic [1] Alternative name",
+    ]);
+
+    const legacy = [
+      "[dshow @ 1] DirectShow video devices",
+      '[dshow @ 1]  "DirectShow audio devices"',
+      '[dshow @ 1]  "Integrated Camera"',
+      "[dshow @ 1] DirectShow audio devices",
+      '[dshow @ 1]  "Backup mic (alternative name)"',
+      '[dshow @ 1]     Alternative name "@device_cm_3"',
+    ].join("\r\n");
+    expect(parseDshowAudioDevices(legacy)).toEqual(["Backup mic (alternative name)"]);
+  });
   
   it("lists multi-type dshow devices offering audio alongside video, with CRLF output", () => {
     const crlfOutput = [

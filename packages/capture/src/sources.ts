@@ -221,16 +221,27 @@ export function parseDshowAudioDevices(text: string): string[] {
   const out: string[] = [];
   let legacyAudio = false;
   for (const line of text.split(/\r?\n/)) {
-    if (/DirectShow audio devices/i.test(line)) legacyAudio = true;
-    else if (/DirectShow video devices/i.test(line)) legacyAudio = false;
-    if (/Alternative name/i.test(line)) continue;
-    const tagged = /\]\s+"(.+)"\s+\(([^()]+)\)\s*$/.exec(line);
+    // Strip the `[dshow @ ...]` prefix once so words inside a quoted device name
+    // are never mistaken for DirectShow headers or "Alternative name" aliases.
+    const prefix = /^\s*\[[^\]]+\]\s+(.*)$/.exec(line);
+    if (!prefix) continue;
+    const body = prefix[1];
+    if (/^DirectShow audio devices\b/i.test(body)) {
+      legacyAudio = true;
+      continue;
+    }
+    if (/^DirectShow video devices\b/i.test(body)) {
+      legacyAudio = false;
+      continue;
+    }
+    if (/^Alternative name\b/i.test(body)) continue;
+    const tagged = /^"(.+)"\s+\(([^()]+)\)\s*$/.exec(body);
     if (tagged) {
       const types = tagged[2].split(",").map((t) => t.trim().toLowerCase());
       if (types.includes("audio")) out.push(tagged[1]);
       continue;
     }
-    const legacy = /\]\s+"(.+)"\s*$/.exec(line);
+    const legacy = /^"(.+)"\s*$/.exec(body);
     if (legacy && legacyAudio) out.push(legacy[1]);
   }
   return out;
