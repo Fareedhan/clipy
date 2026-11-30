@@ -55,7 +55,9 @@ export function findExecutable(name: string, platform: Platform = currentPlatfor
   }
   const path = env.PATH ?? env.Path ?? "";
   const sep = platform === "win32" ? ";" : delimiter;
-  for (const dir of path.split(sep)) {
+  for (const entry of path.split(sep)) {
+    // Windows PATH entries may be enclosed in double quotes.
+    const dir = platform === "win32" ? entry.replace(/^"(.*)"$/, "$1") : entry;
     if (!dir) continue;
     for (const ext of exts) {
       const candidate = join(dir, name + (platform === "win32" && !lower.endsWith(ext.toLowerCase()) ? ext : ""));
