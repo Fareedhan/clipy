@@ -9,7 +9,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { isWaylandSession, hasDevice, SCREEN_RECORDING_HINT } from "./check.js";
 import { trackChild } from "./children.js";
 import { xEnv } from "./xauth.js";
@@ -413,20 +413,23 @@ export function removeFailedOutput(path: string, before: Stats | null): void {
 }
 
 /**
- * Join recorded segments into the output file without re-encoding them. Paths
- * go into the list file as forward-slash absolute paths, which ffmpeg's concat
- * demuxer accepts on every OS (backslashes on Windows are error-prone).
+ * The list and all seg-N.mp4 inputs live in the same private directory.
+ * Relative names work even if its parent contains ffconcat control characters.
  */
 async function concatSegments(ffmpeg: string, paths: readonly string[], outPath: string, listDir: string, env: NodeJS.ProcessEnv): Promise<void> {
   const listPath = join(listDir, "concat.txt");
-  const body = paths.map((p) => `file '${p.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`).join("\n");
+  const body = paths.map((p) => `file ${basename(p)}`).join("\n");
   writeFileSync(listPath, `${body}\n`, "utf8");
+  // A later unreadable input can otherwise produce a short MP4 and exit 0.
+  const joined = join(listDir, "joined.tmp.mp4");
   const r = await realRunner(
     ffmpeg,
-    ["-hide_banner", "-loglevel", "error", "-nostats", "-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", "-movflags", "+faststart", outPath],
+    ["-hide_banner", "-loglevel", "error", "-nostats", "-xerror", "-y", "-f", "concat", "-i", listPath, "-c", "copy", "-movflags", "+faststart", joined],
     env,
   );
   if (r.status !== 0) throw new Error(`ffmpeg could not join the recording's segments${r.stderr.trim() ? `: ${r.stderr.trim()}` : ""}`);
+  if (!statOrNull(joined)?.size) throw new Error("ffmpeg joined the recording's segments but wrote no video");
+  renameSync(joined, outPath);
 }
 
 export interface StartOptionsInternal {
@@ -595,6 +598,7 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
     markEnded();
     const { samples, warnings: sidecarWarnings } = await sampler.stop();
     warnings.push(...sidecarWarnings);
+    let recoveryDir: string | null = null;
     try {
       const noVideo = () => {
         const stderr = segments.at(-1)?.stderr ?? "";
@@ -602,6 +606,7 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
       };
       const kept = segments.filter((s) => (statOrNull(s.path)?.size ?? 0) > 0);
       if (kept.length === 0) throw noVideo();
+      recoveryDir = segDir;
 
       // Each segment's real video length places the next one on the timeline.
       const infos = await Promise.all(kept.map((s) => probe(s.path, realRunner, env)));
@@ -615,6 +620,7 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
         await concatSegments(ffmpeg, kept.map((s) => s.path), outPath, segmentDir(), env);
       }
       if ((statOrNull(outPath)?.size ?? 0) === 0) throw noVideo();
+      recoveryDir = null;
 
       const recordedMs = kept.reduce((n, s) => n + Math.max(0, s.endedAt - s.startedAt), 0);
       // Only the segment that was recording at stop() can have ended early or
@@ -657,8 +663,12 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
         geometry.output_height = info.height;
       }
       return { path: outPath, durationMs, interactions, geometry, warnings };
+    } catch (cause) {
+      if (!recoveryDir) throw cause;
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      throw new Error(`${detail}\nRecording segments were kept in ${recoveryDir}`, { cause });
     } finally {
-      if (segDir) rmSync(segDir, { recursive: true, force: true });
+      if (segDir && !recoveryDir) rmSync(segDir, { recursive: true, force: true });
     }
   };
 
