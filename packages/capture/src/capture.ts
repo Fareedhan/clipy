@@ -16,6 +16,8 @@ import { xEnv } from "./xauth.js";
 import {
   buildFfmpegArgs,
   checkGain,
+  inputThreadQueue,
+  parseFfmpegMajorVersion,
   pickH264Encoder,
   supportsAmixNormalize,
   type AudioInput,
@@ -174,24 +176,30 @@ export async function probe(path: string, run: Runner = realRunner, env: NodeJS.
   return r.status === 0 ? parseProbeJson(r.stdout) : null;
 }
 
-const encoderCache = new Map<string, { encoder: H264Encoder | null; devices: string; amixNormalize: boolean }>();
+interface FfmpegFeatures {
+  encoder: H264Encoder | null;
+  devices: string;
+  amixNormalize: boolean;
+  /** Whether this ffmpeg takes `-thread_queue_size` on its inputs (see inputThreadQueue). */
+  inputThreadQueue: boolean;
+}
 
-async function ffmpegFeatures(
-  ffmpeg: string,
-  platform: Platform,
-  env: NodeJS.ProcessEnv,
-): Promise<{ encoder: H264Encoder | null; devices: string; amixNormalize: boolean }> {
+const encoderCache = new Map<string, FfmpegFeatures>();
+
+async function ffmpegFeatures(ffmpeg: string, platform: Platform, env: NodeJS.ProcessEnv): Promise<FfmpegFeatures> {
   const cached = encoderCache.get(ffmpeg);
   if (cached) return cached;
-  const [encoders, devices, amixHelp] = await Promise.all([
+  const [encoders, devices, amixHelp, version] = await Promise.all([
     realRunner(ffmpeg, ["-hide_banner", "-encoders"], env),
     realRunner(ffmpeg, ["-hide_banner", "-devices"], env),
     realRunner(ffmpeg, ["-hide_banner", "-h", "filter=amix"], env),
+    realRunner(ffmpeg, ["-version"], env),
   ]);
   const features = {
     encoder: pickH264Encoder(encoders.stdout + encoders.stderr, platform),
     devices: devices.stdout + devices.stderr,
     amixNormalize: amixHelp.status === 0 && supportsAmixNormalize(amixHelp.stdout + amixHelp.stderr),
+    inputThreadQueue: inputThreadQueue(parseFfmpegMajorVersion(version.stdout + version.stderr)),
   };
   encoderCache.set(ffmpeg, features);
   return features;
@@ -448,7 +456,18 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
 
   const features = await ffmpegFeatures(ffmpeg, platform, env);
   if (!features.encoder) throw new Error("this ffmpeg has no H.264 encoder (libx264); run checkCapture for install steps");
-  const base = { fps, encoder: features.encoder, quality: options.quality, amixNormalize: features.amixNormalize, micGain: options.micGain, systemGain: options.systemGain, maxSeconds: options.maxSeconds, cursor: options.cursor, output: outPath };
+  const base = {
+    fps,
+    encoder: features.encoder,
+    quality: options.quality,
+    amixNormalize: features.amixNormalize,
+    micGain: options.micGain,
+    systemGain: options.systemGain,
+    maxSeconds: options.maxSeconds,
+    cursor: options.cursor,
+    inputThreadQueue: features.inputThreadQueue,
+    output: outPath,
+  };
 
   const xDisplay = options.xDisplay ?? env.DISPLAY;
   const sampler = startPointerSampler(platform, { xDisplay, env });
