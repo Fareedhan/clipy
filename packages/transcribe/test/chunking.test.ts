@@ -470,6 +470,23 @@ describe("grouping", () => {
     ]);
   });
 
+  it("keeps the space before a word that starts with a dot, such as a file name", () => {
+    const at = (text: string, start: number) => ({ start, end: start + 0.3, text });
+    const text = (words: string[]) => groupWordsIntoSegments(words.map((w, i) => at(w, i * 0.3)))[0].text;
+    expect(text(["Open", "the", ".env", "file"])).toBe("Open the .env file");
+    expect(text(["It's", "a", ".NET", "app."])).toBe("It's a .NET app.");
+    expect(text(["about", ".5", "seconds"])).toBe("about .5 seconds");
+    expect(text(["rename", "it", ".tsx"])).toBe("rename it .tsx");
+  });
+
+  it("still joins punctuation that arrives as its own word", () => {
+    const at = (text: string, start: number) => ({ start, end: start + 0.3, text });
+    const text = (words: string[]) => groupWordsIntoSegments(words.map((w, i) => at(w, i * 0.3)))[0].text;
+    expect(text(["Yes", ",", "and", "no", "."])).toBe("Yes, and no.");
+    expect(text(["wait", "...", "what", "?!"])).toBe("wait... what?!");
+    expect(text(["Note", ":", "done", ";", "next"])).toBe("Note: done; next");
+  });
+
   it("splits segments on speaker changes and preserves speaker labels", () => {
     const words = [
       { start: 0, end: 0.4, text: "Hello", speaker: "A" },

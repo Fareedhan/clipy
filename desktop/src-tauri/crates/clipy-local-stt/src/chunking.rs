@@ -362,21 +362,32 @@ fn ends_sentence(s: &str) -> bool {
 }
 
 fn tidy_punctuation(s: &str) -> String {
-    // " ," -> "," for , . ! ? ; : (the TS regex /\s+([,.!?;:])/g).
+    // " ," -> "," for a run of , . ! ? ; : that ends at whitespace or the end
+    // (the TS regex /\s+([,.!?;:]+)(?=\s|$)/g). A word that only starts with a
+    // dot (".env", ".NET", ".5") keeps its space.
+    let is_punct = |c: char| matches!(c, ',' | '.' | '!' | '?' | ';' | ':');
+    let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
-    let mut pending_ws = String::new();
-    for c in s.chars() {
-        if c.is_whitespace() {
-            pending_ws.push(c);
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            let ws_end = (i..chars.len())
+                .find(|&j| !chars[j].is_whitespace())
+                .unwrap_or(chars.len());
+            let run_end = (ws_end..chars.len())
+                .find(|&j| !is_punct(chars[j]))
+                .unwrap_or(chars.len());
+            let stands_alone =
+                run_end > ws_end && (run_end == chars.len() || chars[run_end].is_whitespace());
+            if !stands_alone {
+                out.extend(&chars[i..ws_end]);
+            }
+            i = ws_end;
             continue;
         }
-        if !matches!(c, ',' | '.' | '!' | '?' | ';' | ':') {
-            out.push_str(&pending_ws);
-        }
-        pending_ws.clear();
-        out.push(c);
+        out.push(chars[i]);
+        i += 1;
     }
-    out.push_str(&pending_ws);
     out
 }
 
@@ -784,5 +795,39 @@ mod tests {
             })
             .collect();
         assert!(missed.is_empty(), "no segment break after {missed:?}");
+    }
+
+    fn joined(texts: &[&str]) -> String {
+        let words: Vec<TimedWord> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| TimedWord {
+                start: i as f64 * 0.3,
+                end: i as f64 * 0.3 + 0.3,
+                text: (*t).into(),
+            })
+            .collect();
+        group_words_into_segments(&words, " ")[0].text.clone()
+    }
+
+    #[test]
+    fn words_starting_with_a_dot_keep_their_space() {
+        assert_eq!(
+            joined(&["Open", "the", ".env", "file"]),
+            "Open the .env file"
+        );
+        assert_eq!(joined(&["It's", "a", ".NET", "app."]), "It's a .NET app.");
+        assert_eq!(joined(&["about", ".5", "seconds"]), "about .5 seconds");
+        assert_eq!(joined(&["rename", "it", ".tsx"]), "rename it .tsx");
+    }
+
+    #[test]
+    fn punctuation_words_still_join() {
+        assert_eq!(joined(&["Yes", ",", "and", "no", "."]), "Yes, and no.");
+        assert_eq!(joined(&["wait", "...", "what", "?!"]), "wait... what?!");
+        assert_eq!(
+            joined(&["Note", ":", "done", ";", "next"]),
+            "Note: done; next"
+        );
     }
 }
