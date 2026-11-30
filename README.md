@@ -197,6 +197,8 @@ The full product docs live at [clipy.online/docs](https://clipy.online/docs).
 
 Not sure whether to use hosted or local recording? See the [hosted vs. local AREC comparison](docs/hosted-vs-local.md).
 
+Want to know why a moment was or wasn't picked? See [how Clipy Local picks moments](docs/moments.md).
+
 ## Record with the Clipy app
 
 1. Get Clipy for your device:

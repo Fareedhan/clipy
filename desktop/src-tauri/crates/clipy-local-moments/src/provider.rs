@@ -637,7 +637,24 @@ async fn read_capped(
     Ok(bytes)
 }
 
-/// The JSON inside a ```json fence, or the text itself (`stripCodeFence`):
+/// The answer after any `<think>` reasoning it opens with, or the text itself
+/// when there is none. Reasoning that never ends leaves no answer, so a draft
+/// in it is not read as one.
+fn after_reasoning(text: &str) -> &str {
+    let mut answer = text;
+    while let Some(reasoning) = answer
+        .trim_start_matches(js::is_space)
+        .strip_prefix("<think>")
+    {
+        answer = reasoning
+            .split_once("</think>")
+            .map_or("", |(_, rest)| rest);
+    }
+    answer
+}
+
+/// The JSON inside a ```json fence, or the text itself, after any `<think>`
+/// reasoning the answer opens with (`stripCodeFence`):
 /// - the whole answer is one fence: its inside;
 /// - the answer starts with `{` or `[`: plain JSON, unchanged (even when a
 ///   string in it holds backticks);
@@ -647,7 +664,8 @@ async fn read_capped(
 ///   or else at the next ```.
 ///
 /// Both implementations are tested against tests/code-fences.json.
-fn strip_code_fence(text: &str) -> &str {
+fn strip_code_fence(answer: &str) -> &str {
+    let text = after_reasoning(answer);
     if let Some(inner) = whole_fence(text) {
         return inner;
     }

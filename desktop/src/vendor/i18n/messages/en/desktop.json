@@ -188,9 +188,6 @@
       "loading": "Loading settings…",
       "save": "Save",
       "saving": "Saving…",
-      "shortcuts": {
-        "clearLabel": "Clear shortcut {label}"
-      },
       "megabytes": "{mb} MB",
       "providers": {
         "none": "Rules only",
@@ -238,6 +235,9 @@
           "english-fast": "English, fast (Parakeet TDT-CTC 110M)",
           "multilingual": "All languages (Whisper base)"
         },
+        "remove": "Remove ({size})",
+        "removeLabel": "Remove {label} ({size})",
+        "removing": "Removing…",
         "installed": "Downloaded. Transcribes on this {device}.",
         "verifying": "Checking the download…",
         "downloading": "Downloading {received} of {total}",
@@ -245,7 +245,10 @@
         "button": "Download",
         "buttonLabel": "Download {label}",
         "started": "Downloading {label}",
-        "milestone": "Downloading {label}, {percent, number, percent}"
+        "milestone": "Downloading {label}, {percent, number, percent}",
+        "cancel": "Cancel",
+        "cancelLabel": "Cancel the {label} download",
+        "cancelling": "Cancelling…"
       },
       "privacyNoticeMac": "With no model provider and Apple Speech, nothing leaves this {device}. A model provider receives the transcript text, click labels and a bounded sample of pointer and key events. A transcription key sends the audio to that provider.",
       "privacyNoticeWindows": "With no model provider and a downloaded transcription model, nothing leaves this {device}. A model provider receives the transcript text, click labels and a bounded sample of pointer and key events. A transcription key sends the audio to that provider.",

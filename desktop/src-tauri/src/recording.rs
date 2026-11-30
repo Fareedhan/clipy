@@ -887,16 +887,24 @@ impl RecordingController {
             dir = crate::local::directory(app, &recording_id)?;
         }
         std::fs::create_dir_all(&dir).context("create recordings dir")?;
-        #[cfg(target_os = "macos")]
-        if mode == crate::types::RecordingMode::Local {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        }
-        ensure_recording_disk_space(&dir)?;
         let file_path = if mode == crate::types::RecordingMode::Local {
-            crate::local::start(app, dir.clone(), true)?;
+            // The take's folder exists from here on. A start refused below
+            // (no disk space, the previous take still processing) must not
+            // leave it behind empty: the library never lists a folder with
+            // no status, so nothing would ever clear it.
+            let started = (|| {
+                #[cfg(target_os = "macos")]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+                }
+                ensure_recording_disk_space(&dir)?;
+                crate::local::start(app, dir.clone(), true)
+            })();
+            remove_take_folder_on_error(&dir, started)?;
             dir.join("recording.mp4")
         } else {
+            ensure_recording_disk_space(&dir)?;
             dir.join(format!("{recording_id}.mp4"))
         };
 
@@ -4046,6 +4054,18 @@ fn probe_mp4_duration_ms(path: &std::path::Path) -> Option<u64> {
     }
 }
 
+/// Passes `result` through, first removing `dir` when the start failed and
+/// the folder is still empty. `remove_dir` refuses a folder with anything in
+/// it, so a take that wrote files before failing keeps them.
+fn remove_take_folder_on_error<T>(dir: &std::path::Path, result: Result<T>) -> Result<T> {
+    if result.is_err() {
+        if let Err(error) = std::fs::remove_dir(dir) {
+            tracing::debug!("kept the folder of a take that did not start: {error}");
+        }
+    }
+    result
+}
+
 fn ensure_recording_disk_space(dir: &std::path::Path) -> Result<()> {
     let available = fs2::available_space(dir)
         .with_context(|| format!("check free space in {}", dir.display()))?;
@@ -6562,9 +6582,13 @@ async fn start_capture<R: Runtime>(
         let mut mixed_audio_frames: u64 = 0;
 
         let mut discarded_video: u64 = 0;
-        while video_rx.try_recv().is_ok() {
+        // The newest frame of the setup. WGC sends a frame only when the screen
+        // changes, so on a still screen it is the only picture there will be.
+        let mut setup_frame: Option<WinVideoFrame> = None;
+        while let Ok(f) = video_rx.try_recv() {
             discarded_video += 1;
-        } 
+            setup_frame = Some(f);
+        }
         if let Some(rx) = mic_rx.as_mut() {
             while rx.try_recv().is_ok() {}
         }
@@ -6576,31 +6600,37 @@ async fn start_capture<R: Runtime>(
         // no place before the first frame (it would land at 0, over the start
         // of the take), and the channels are unbounded, so a pause on a still
         // screen would otherwise pile it up.
-        let first_frame = loop {
-            tokio::select! {
-                biased;
-                maybe_v = video_rx.recv() => match maybe_v {
-                    Some(f) if pump_pause.captured_while_paused(f.captured_at) => {}
-                    other => break other,
-                },
-                maybe_mic = async {
-                    match mic_rx.as_mut() {
-                        Some(rx) => rx.recv().await,
-                        None => std::future::pending().await,
+        let now = Instant::now();
+        let seeded = first_frame_from_setup(setup_frame, now, pump_pause.captured_while_paused(now));
+        let first_frame = if seeded.is_some() {
+            seeded
+        } else {
+            loop {
+                tokio::select! {
+                    biased;
+                    maybe_v = video_rx.recv() => match maybe_v {
+                        Some(f) if pump_pause.captured_while_paused(f.captured_at) => {}
+                        other => break other,
+                    },
+                    maybe_mic = async {
+                        match mic_rx.as_mut() {
+                            Some(rx) => rx.recv().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        if maybe_mic.is_none() {
+                            mic_rx = None;
+                        }
                     }
-                } => {
-                    if maybe_mic.is_none() {
-                        mic_rx = None;
-                    }
-                }
-                maybe_lb = async {
-                    match loopback_rx.as_mut() {
-                        Some(rx) => rx.recv().await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    if maybe_lb.is_none() {
-                        loopback_rx = None;
+                    maybe_lb = async {
+                        match loopback_rx.as_mut() {
+                            Some(rx) => rx.recv().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        if maybe_lb.is_none() {
+                            loopback_rx = None;
+                        }
                     }
                 }
             }
@@ -7312,6 +7342,31 @@ mod pause_window_tests {
         assert_eq!(win_timeline_offset(&pause, t0, t0 + ms(10_000)), ms(7_000));
         assert_eq!(win_timeline_offset(&pause, t0, t0 + ms(25_000)), ms(14_000));
     }
+}
+
+/// The first frame of a Windows take, from the newest frame WGC sent while the
+/// recording was being set up.
+///
+/// WGC sends a frame only when something on screen changes. Dropping the setup
+/// frames left the pump waiting for a change before the take could start, and
+/// it discards audio while it waits: a take over a still screen came out with
+/// no picture at all, and lost everything said before the first change. The
+/// newest setup frame is the screen as it still is, so it starts the take now.
+/// None while paused or when setup produced no frame; the pump then waits for
+/// the next frame as before.
+#[cfg(target_os = "windows")]
+fn first_frame_from_setup(
+    frame: Option<WinVideoFrame>,
+    now: Instant,
+    paused: bool,
+) -> Option<WinVideoFrame> {
+    if paused {
+        return None;
+    }
+    frame.map(|frame| WinVideoFrame {
+        captured_at: now,
+        ..frame
+    })
 }
 
 /// Convert a WGC BGRA frame into an `ffmpeg::frame::Video` with the
@@ -10918,5 +10973,86 @@ mod windows_mic_warning_tests {
         ] {
             assert!(crate::i18n::has_error_code(sentence), "{sentence}");
         }
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod still_screen_start_tests {
+    use super::{first_frame_from_setup, WinVideoFrame};
+    use std::time::{Duration, Instant};
+
+    fn frame(captured_at: Instant) -> WinVideoFrame {
+        WinVideoFrame {
+            bgra: vec![7; 4 * 4 * 2],
+            width: 4,
+            height: 2,
+            captured_at,
+        }
+    }
+
+    #[test]
+    fn a_still_screen_starts_from_the_newest_setup_frame_now() {
+        let setup = Instant::now();
+        let now = setup + Duration::from_millis(400);
+        let first = first_frame_from_setup(Some(frame(setup)), now, false)
+            .expect("a still screen must not wait for a change that never comes");
+        assert_eq!(first.captured_at, now, "the take starts now, not at setup");
+        assert_eq!((first.width, first.height), (4, 2));
+        assert_eq!(first.bgra, vec![7; 32], "the picture is the one on screen");
+    }
+
+    #[test]
+    fn without_a_setup_frame_the_pump_waits_as_before() {
+        assert!(first_frame_from_setup(None, Instant::now(), false).is_none());
+    }
+
+    #[test]
+    fn a_paused_start_waits_for_a_frame_after_the_resume() {
+        let now = Instant::now();
+        assert!(first_frame_from_setup(Some(frame(now)), now, true).is_none());
+    }
+}
+
+#[cfg(test)]
+mod take_folder_tests {
+    use super::remove_take_folder_on_error;
+
+    #[test]
+    fn failed_start_removes_the_empty_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("take");
+        std::fs::create_dir(&dir).unwrap();
+        let result: anyhow::Result<()> = remove_take_folder_on_error(
+            &dir,
+            Err(anyhow::anyhow!(
+                "Wait for the current local recording to finish processing"
+            )),
+        );
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Wait for the current local recording to finish processing"
+        );
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn failed_start_keeps_a_folder_with_files() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("take");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("status.json"), b"{}").unwrap();
+        let result: anyhow::Result<()> =
+            remove_take_folder_on_error(&dir, Err(anyhow::anyhow!("failed after writing")));
+        assert!(result.is_err());
+        assert!(dir.join("status.json").is_file());
+    }
+
+    #[test]
+    fn started_take_keeps_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("take");
+        std::fs::create_dir(&dir).unwrap();
+        assert_eq!(remove_take_folder_on_error(&dir, Ok(7)).unwrap(), 7);
+        assert!(dir.is_dir());
     }
 }
