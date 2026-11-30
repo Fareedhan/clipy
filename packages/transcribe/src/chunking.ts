@@ -340,7 +340,10 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner = " "): Relati
     const text = words
       .map((w) => w.text)
       .join(joiner)
-      .replace(/\s+([,.!?;:])/g, "$1")
+      // Attach punctuation a provider sends as its own word ("Then" "," -> "Then,"),
+      // but only a whole punctuation token: a word that merely starts with one
+      // (".env", ".NET", ":3000") keeps its space.
+      .replace(/\s+([,.!?;:]+)(?=\s|$)/g, "$1")
       .trim();
     if (text) {
       segs.push({
