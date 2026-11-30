@@ -106,6 +106,18 @@ describe("openai-compatible", () => {
     expect(r.segments).toEqual([{ startMs: 0, endMs: 2000, text: "just text" }]);
   });
 
+  it("rejects malformed HTTP 200 replies without text or segments", async () => {
+    for (const payload of [{}, { ok: true }, { language: "en" }, { segments: null }, []]) {
+      server = await fakeServer((_req, res) => json(res, payload));
+      const err = await transcribeOpenAICompatible(await audioInput(1), { baseUrl: server.url, apiKey: KEY, model: "m" }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ProviderError);
+      expect((err as ProviderError).status).toBe(200);
+      expect((err as Error).message).toContain("unexpected answer shape");
+      await server.close();
+      server = null;
+    }
+  });
+
   it("reports HTTP errors without the key or the body", async () => {
     server = await fakeServer((_req, res) => json(res, { error: { message: `bad key ${KEY} ${SECRET_TEXT}` } }, 401));
     await expectSafeError(transcribeOpenAICompatible(await audioInput(1), { baseUrl: server.url, apiKey: KEY, model: "m" }), "openai-compatible", 401);
