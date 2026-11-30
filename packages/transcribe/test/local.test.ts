@@ -9,6 +9,28 @@ import { readWavInfo, wavFromPcm } from "../src/audio.js";
 import type { AudioInput } from "../src/providers/common.js";
 import { audioInput, tempDir } from "./helpers.js";
 
+/** A model folder that reads as installed, holding empty files. */
+function fakeParakeetDir(): string {
+  const root = tempDir();
+  const dir = join(root, "english-fast");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "model.int8.onnx"), "");
+  writeFileSync(join(dir, "tokens.txt"), "");
+  writeFileSync(join(dir, ".installed.json"), JSON.stringify({ version: "parakeet-tdt-ctc-110m-en-int8-1" }));
+  return root;
+}
+
+/** A speech engine that answers every piece with these tokens and start times (seconds into the piece). */
+function fakeEngine(tokens: string[], timestamps: number[]): string {
+  const path = join(tempDir(), "engine.cjs");
+  const answer = JSON.stringify({ text: tokens.join(""), tokens, timestamps });
+  writeFileSync(
+    path,
+    `exports.OfflineRecognizer = { createAsync: async () => ({ createStream: () => ({ acceptWaveform() {} }), decodeAsync: async () => (${answer}) }) };`,
+  );
+  return path;
+}
+
 describe("resolveThreads", () => {
   it("defaults to max(1, min(4, floor(available / 2)))", () => {
     expect(resolveThreads(undefined, 1)).toBe(1);
@@ -410,5 +432,20 @@ describe("local transcription cancellation", () => {
     expect(result.gaps[0].endMs).toBeLessThanOrEqual(result.segments[1].startMs);
     expect(readInvocations()).toEqual(["init", "decode", "init", "decode"]);
     expect(progress).toEqual([1 / 3, 2 / 3, 1, 1]);
+  });
+});
+
+// The worker runs from its TypeScript source here, so Node must strip types.
+describe.runIf(process.features.typescript)("transcribeLocal timeline", () => {
+  it("cuts the last segment at the end of the recording when speech runs to the end", async () => {
+    // A 3 s take: "open settings", a pause, then "click save" whose last
+    // token starts 0.2 s before the end. Each segment ends 0.4 s after its
+    // last token's start, so the second would run to 3.2 s.
+    const engine = fakeEngine([" open", " settings", " click", " save"], [0.5, 1.0, 2.3, 2.8]);
+    const r = await transcribeLocal(await audioInput(3), "english-fast", fakeParakeetDir(), engine);
+    expect(r.segments).toEqual([
+      { startMs: 500, endMs: 1400, text: "open settings" },
+      { startMs: 2300, endMs: 3000, text: "click save" },
+    ]);
   });
 });
