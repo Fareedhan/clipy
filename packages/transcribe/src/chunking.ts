@@ -390,11 +390,11 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner: WordJoiner = 
       last &&
       (w.start - last.end > SEGMENT_GAP_SEC ||
         w.end - cur[0].start > SEGMENT_MAX_SEC ||
-        (curSpeaker !== undefined && w.speaker !== undefined && w.speaker !== curSpeaker))
+        w.speaker !== curSpeaker)
     ) {
       flush();
     }
-    if (w.speaker !== undefined) curSpeaker ??= w.speaker;
+    curSpeaker = w.speaker;
     cur.push(w);
     if (SENTENCE_END.test(w.text.trim()) && w.end - cur[0].start >= 3) flush();
   }

@@ -467,6 +467,20 @@ describe("grouping", () => {
     ]);
   });
 
+  it("splits segments when transitioning between labeled and unlabeled speakers", () => {
+    const words = [
+      { start: 0, end: 0.5, text: "Intro" },
+      { start: 0.6, end: 1.0, text: "Hello", speaker: "A" },
+      { start: 1.1, end: 1.5, text: "there.", speaker: "A" },
+      { start: 1.6, end: 2.0, text: "Outro" },
+    ];
+    expect(groupWordsIntoSegments(words)).toEqual([
+      { start: 0, end: 0.5, text: "Intro" },
+      { start: 0.6, end: 1.5, text: "Hello there.", speaker: "A" },
+      { start: 1.6, end: 2.0, text: "Outro" },
+    ]);
+  });
+
   it.each([
     "done.",
     "done!",
