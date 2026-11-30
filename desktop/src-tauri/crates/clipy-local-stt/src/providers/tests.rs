@@ -522,6 +522,49 @@ fn assemblyai_reports_a_failed_job() {
 }
 
 #[test]
+fn assemblyai_gives_up_at_the_deadline_while_polling_or_waiting() {
+    // A short poll interval leaves a pending poll at the deadline; a long one
+    // puts the deadline before the next poll, which is then never sent.
+    for (poll_ms, polls) in [(10, 1), (5_000, 0)] {
+        // Every status poll takes 2 s to answer: a slow or stalled server.
+        let server = TestServer::start(|r| match (r.method.as_str(), r.url.as_str()) {
+            ("POST", "/v2/upload") => Reply::json(200, json!({ "upload_url": "u" })),
+            ("POST", "/v2/transcript") => {
+                Reply::json(200, json!({ "id": "j", "status": "queued" }))
+            }
+            _ => {
+                std::thread::sleep(Duration::from_secs(2));
+                Reply::json(200, json!({ "id": "j", "status": "processing" }))
+            }
+        });
+        let pcm = audio(1.0, &[]);
+        let cancel = CancelToken::new();
+        let input = AudioInput::new(&pcm, &cancel);
+        let limits = assemblyai::Limits {
+            poll_interval: Duration::from_millis(poll_ms),
+            timeout: Duration::from_millis(300),
+        };
+        let started = std::time::Instant::now();
+        let e =
+            assemblyai::transcribe(&input, KEY, None, Some(&server.base()), &limits).unwrap_err();
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_secs(1),
+            "a 300 ms deadline took {took:?}"
+        );
+        assert_eq!(
+            e.to_string(),
+            "assemblyai transcription failed: timed out waiting for the transcript"
+        );
+        assert_eq!(
+            server.requests().len(),
+            2 + polls,
+            "poll interval {poll_ms} ms"
+        );
+    }
+}
+
+#[test]
 fn elevenlabs_sends_scribe_form_and_keeps_words_only() {
     let server = TestServer::start(|_| {
         Reply::json(
