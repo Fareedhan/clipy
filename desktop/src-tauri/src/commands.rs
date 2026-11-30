@@ -5592,69 +5592,117 @@ pub(crate) fn current_hotkey_after_default_migration(app: &AppHandle) -> String 
         .unwrap_or(default_hotkey)
 }
 
+/// Keys a shortcut can end with. They are the `KeyboardEvent.code` names the
+/// shortcuts editor sends, limited to the keys `global-hotkey` can register on
+/// both macOS and Windows, so a shortcut saved on one works on the other.
+/// Escape is left out (it cancels the editor), and so are the lock, media and
+/// volume keys, which the system already owns.
+#[rustfmt::skip]
+const SHORTCUT_KEYS: &[Code] = &[
+    Code::KeyA, Code::KeyB, Code::KeyC, Code::KeyD, Code::KeyE, Code::KeyF, Code::KeyG,
+    Code::KeyH, Code::KeyI, Code::KeyJ, Code::KeyK, Code::KeyL, Code::KeyM, Code::KeyN,
+    Code::KeyO, Code::KeyP, Code::KeyQ, Code::KeyR, Code::KeyS, Code::KeyT, Code::KeyU,
+    Code::KeyV, Code::KeyW, Code::KeyX, Code::KeyY, Code::KeyZ,
+    Code::Digit0, Code::Digit1, Code::Digit2, Code::Digit3, Code::Digit4,
+    Code::Digit5, Code::Digit6, Code::Digit7, Code::Digit8, Code::Digit9,
+    Code::F1, Code::F2, Code::F3, Code::F4, Code::F5, Code::F6, Code::F7, Code::F8,
+    Code::F9, Code::F10, Code::F11, Code::F12, Code::F13, Code::F14, Code::F15, Code::F16,
+    Code::F17, Code::F18, Code::F19, Code::F20,
+    Code::Space, Code::Minus, Code::Equal, Code::BracketLeft, Code::BracketRight,
+    Code::Backslash, Code::Semicolon, Code::Quote, Code::Backquote, Code::Comma,
+    Code::Period, Code::Slash,
+    Code::ArrowUp, Code::ArrowDown, Code::ArrowLeft, Code::ArrowRight,
+    Code::Home, Code::End, Code::PageUp, Code::PageDown,
+    Code::Insert, Code::Delete, Code::Backspace, Code::Enter, Code::Tab,
+    Code::Numpad0, Code::Numpad1, Code::Numpad2, Code::Numpad3, Code::Numpad4,
+    Code::Numpad5, Code::Numpad6, Code::Numpad7, Code::Numpad8, Code::Numpad9,
+    Code::NumpadAdd, Code::NumpadSubtract, Code::NumpadMultiply, Code::NumpadDivide,
+    Code::NumpadDecimal, Code::NumpadEnter, Code::NumpadEqual,
+];
+
 fn parse_code(s: &str) -> Option<Code> {
-    match s {
-        "KeyA" => Some(Code::KeyA),
-        "KeyB" => Some(Code::KeyB),
-        "KeyC" => Some(Code::KeyC),
-        "KeyD" => Some(Code::KeyD),
-        "KeyE" => Some(Code::KeyE),
-        "KeyF" => Some(Code::KeyF),
-        "KeyG" => Some(Code::KeyG),
-        "KeyH" => Some(Code::KeyH),
-        "KeyI" => Some(Code::KeyI),
-        "KeyJ" => Some(Code::KeyJ),
-        "KeyK" => Some(Code::KeyK),
-        "KeyL" => Some(Code::KeyL),
-        "KeyM" => Some(Code::KeyM),
-        "KeyN" => Some(Code::KeyN),
-        "KeyO" => Some(Code::KeyO),
-        "KeyP" => Some(Code::KeyP),
-        "KeyQ" => Some(Code::KeyQ),
-        "KeyR" => Some(Code::KeyR),
-        "KeyS" => Some(Code::KeyS),
-        "KeyT" => Some(Code::KeyT),
-        "KeyU" => Some(Code::KeyU),
-        "KeyV" => Some(Code::KeyV),
-        "KeyW" => Some(Code::KeyW),
-        "KeyX" => Some(Code::KeyX),
-        "KeyY" => Some(Code::KeyY),
-        "KeyZ" => Some(Code::KeyZ),
-        "Digit0" => Some(Code::Digit0),
-        "Digit1" => Some(Code::Digit1),
-        "Digit2" => Some(Code::Digit2),
-        "Digit3" => Some(Code::Digit3),
-        "Digit4" => Some(Code::Digit4),
-        "Digit5" => Some(Code::Digit5),
-        "Digit6" => Some(Code::Digit6),
-        "Digit7" => Some(Code::Digit7),
-        "Digit8" => Some(Code::Digit8),
-        "Digit9" => Some(Code::Digit9),
-        "F1" => Some(Code::F1),
-        "F2" => Some(Code::F2),
-        "F3" => Some(Code::F3),
-        "F4" => Some(Code::F4),
-        "F5" => Some(Code::F5),
-        "F6" => Some(Code::F6),
-        "F7" => Some(Code::F7),
-        "F8" => Some(Code::F8),
-        "F9" => Some(Code::F9),
-        "F10" => Some(Code::F10),
-        "F11" => Some(Code::F11),
-        "F12" => Some(Code::F12),
-        "Space" => Some(Code::Space),
-        "Minus" => Some(Code::Minus),
-        "Equal" => Some(Code::Equal),
-        "BracketLeft" => Some(Code::BracketLeft),
-        "BracketRight" => Some(Code::BracketRight),
-        "Backslash" => Some(Code::Backslash),
-        "Semicolon" => Some(Code::Semicolon),
-        "Quote" => Some(Code::Quote),
-        "Backquote" => Some(Code::Backquote),
-        "Comma" => Some(Code::Comma),
-        "Period" => Some(Code::Period),
-        "Slash" => Some(Code::Slash),
-        _ => None,
+    s.parse::<Code>()
+        .ok()
+        .filter(|code| SHORTCUT_KEYS.contains(code))
+}
+
+/// What the shortcuts editor shows when the key pressed cannot end a
+/// shortcut, rather than the internal key name.
+pub(crate) const UNSUPPORTED_SHORTCUT: &str =
+    "That key can't be used in a shortcut. Pick a letter, number, arrow, function or numpad key.";
+
+#[cfg(test)]
+mod hotkey_tests {
+    use super::{parse_hotkey, SHORTCUT_KEYS};
+    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+
+    #[test]
+    fn every_shortcut_key_parses_by_the_name_the_editor_sends() {
+        // `Code`'s Display is the W3C `KeyboardEvent.code` name.
+        for &code in SHORTCUT_KEYS {
+            assert_eq!(
+                parse_hotkey(&format!("Ctrl+Shift+{code}")),
+                Some(Shortcut::new(
+                    Some(Modifiers::CONTROL | Modifiers::SHIFT),
+                    code
+                )),
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
+    fn keys_past_the_old_table_are_accepted() {
+        for (hotkey, mods, code) in [
+            (
+                "Meta+Shift+ArrowUp",
+                Modifiers::META | Modifiers::SHIFT,
+                Code::ArrowUp,
+            ),
+            (
+                "Ctrl+Alt+Numpad1",
+                Modifiers::CONTROL | Modifiers::ALT,
+                Code::Numpad1,
+            ),
+            ("Ctrl+F13", Modifiers::CONTROL, Code::F13),
+            (
+                "Meta+Alt+Enter",
+                Modifiers::META | Modifiers::ALT,
+                Code::Enter,
+            ),
+            (
+                "Alt+Shift+PageDown",
+                Modifiers::ALT | Modifiers::SHIFT,
+                Code::PageDown,
+            ),
+        ] {
+            assert_eq!(
+                parse_hotkey(hotkey),
+                Some(Shortcut::new(Some(mods), code)),
+                "{hotkey}"
+            );
+        }
+        // The keys that worked before still do.
+        assert!(parse_hotkey("Meta+Shift+KeyR").is_some());
+        assert!(parse_hotkey("Meta+Shift+Digit4").is_some());
+        assert!(parse_hotkey("Ctrl+BracketLeft").is_some());
+    }
+
+    #[test]
+    fn keys_that_cannot_end_a_shortcut_are_refused() {
+        for hotkey in [
+            "Meta+Escape",   // cancels the editor
+            "Ctrl+CapsLock", // lock and media keys belong to the system
+            "Ctrl+AudioVolumeUp",
+            "Ctrl+MediaPlayPause",
+            "Ctrl+IntlBackslash", // global-hotkey cannot register it
+            "Ctrl+F24",           // macOS has no F21-F24
+            "Ctrl+NotAKey",
+            "KeyA",       // no modifier
+            "Hyper+KeyA", // unknown modifier
+        ] {
+            assert_eq!(parse_hotkey(hotkey), None, "{hotkey}");
+        }
     }
 }
 
@@ -5948,7 +5996,7 @@ pub fn update_recording_settings(
 
 #[tauri::command]
 pub async fn update_hotkey(app: AppHandle, hotkey: String) -> Result<(), String> {
-    let new_sc = parse_hotkey(&hotkey).ok_or_else(|| format!("invalid hotkey: {hotkey}"))?;
+    let new_sc = parse_hotkey(&hotkey).ok_or_else(|| UNSUPPORTED_SHORTCUT.to_string())?;
     if crate::recorder_actions::reserved_for(&app, new_sc) { return Err("This shortcut is used by a recording control".into()); }
 
     let store = app.store(SETTINGS_STORE).map_err(|e| e.to_string())?;
