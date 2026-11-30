@@ -188,9 +188,6 @@
       "loading": "Loading settings…",
       "save": "Save",
       "saving": "Saving…",
-      "shortcuts": {
-        "clearLabel": "Clear shortcut {label}"
-      },
       "megabytes": "{mb} MB",
       "providers": {
         "none": "Rules only",
