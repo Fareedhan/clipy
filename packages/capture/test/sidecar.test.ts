@@ -260,7 +260,7 @@ describe("pointer sampler process lifecycle", () => {
     await withFakePython(async (env) => {
       const sampler = startPointerSampler("linux", { env });
       await sampler.ready;
-      expect(sampler.screens()).toEqual([{ name: "DISPLAY1", x: 0, y: 0, width: 1920, height: 1080, primary: true }]);
+      expect(sampler.screens()).toEqual([{ name: "DISPLAY1", x: 0, y: 0, width: 1920, height: 1080, primary: true, deviceIndex: 0 }]);
 
       const result = await sampler.stop();
       expect(result.samples).toEqual([s(0, 10, 10), s(50, 20, 20, 1), s(100, 20, 20)]);
@@ -275,7 +275,7 @@ describe("pointer sampler process lifecycle", () => {
     await withFakePython(async (env) => {
       const sampler = startPointerSampler("linux", { env });
       await sampler.ready;
-      expect(sampler.screens()).toEqual([{ name: "DISPLAY1", x: 0, y: 0, width: 1920, height: 1080, primary: true }]);
+      expect(sampler.screens()).toEqual([{ name: "DISPLAY1", x: 0, y: 0, width: 1920, height: 1080, primary: true, deviceIndex: 0 }]);
       expect(await sampler.stop()).toEqual({
         samples: [],
         warnings: ["no pointer positions were recorded (cannot open X display :9)"],
