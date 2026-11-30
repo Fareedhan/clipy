@@ -85,6 +85,25 @@ skip when it is unavailable; pure and stub-server tests still run. Set
 `CLIPY_FFMPEG` to the full path of a custom ffmpeg executable to use it for
 both test fixtures and transcription. The other package tests run anywhere.
 
+To check that the transcription audio tests can see FFmpeg, run this from the
+repository root:
+
+```bash
+pnpm --filter @clipy/transcribe test test/audio.test.ts
+```
+
+If Vitest reports skipped tests in this file, check that `ffmpeg -version`
+works in the same shell. If FFmpeg is installed outside `PATH`, rerun with
+its full path (macOS or Linux):
+
+```bash
+CLIPY_FFMPEG="/absolute/path/to/ffmpeg" pnpm --filter @clipy/transcribe test test/audio.test.ts
+```
+
+In PowerShell, set `$env:CLIPY_FFMPEG = 'C:\path\to\ffmpeg.exe'` before running
+the test command. The unreadable-file test still skips on Windows and when
+running as root, since it relies on Unix file permissions.
+
 For a ready-to-use Linux development environment, open this repository in GitHub Codespaces or VS Code with the Dev Containers extension and select **Reopen in Container**. The development container uses Node.js 24, enables Corepack to select the pnpm version specified in `package.json`, and installs the Linux dependencies required for capture tests, including ffmpeg, Xvfb, xauth, libxtst6 and Python 3. Dependencies are installed automatically when the container is created.
 
 `packages/moments/src/generated/` is generated from the code the hosted
