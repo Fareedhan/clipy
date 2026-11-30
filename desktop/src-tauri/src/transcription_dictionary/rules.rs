@@ -174,22 +174,28 @@ fn split_token(segment: usize, raw: &str) -> Token {
 
 /// One spelling to look for and the word it becomes.
 struct Pattern<'a> {
-    tokens: Vec<String>,
+    /// Each word's lowercased core, and whether it is spelled with "'s".
+    tokens: Vec<(String, bool)>,
     replacement: &'a str,
+    /// The replacement already ends in "'s" ("McDonald's"), so the
+    /// transcript's is not added again.
+    replacement_possessive: bool,
 }
 
-/// Pattern words are compared with the transcript word's core. A pattern
-/// whose own words carry punctuation inside the letters ("node.js") still
-/// works, since the core keeps inner punctuation; one with punctuation at the
-/// edges ("C++") is skipped, because its core ("c") would match every "c".
-fn pattern_tokens(value: &str) -> Option<Vec<String>> {
+/// Pattern words are compared with the transcript word's core, and one
+/// spelled with "'s" ("Let's", "McDonald's") only with a transcript word that
+/// has one too. A pattern whose own words carry punctuation inside the
+/// letters ("node.js") still works, since the core keeps inner punctuation;
+/// one with punctuation at the edges ("C++") is skipped, because its core
+/// ("c") would match every "c".
+fn pattern_tokens(value: &str) -> Option<Vec<(String, bool)>> {
     let mut tokens = Vec::new();
     for raw in value.split_whitespace() {
         let token = split_token(0, raw);
-        if !token.lead.is_empty() || !token.trail.is_empty() || !token.possessive.is_empty() {
+        if !token.lead.is_empty() || !token.trail.is_empty() {
             return None;
         }
-        tokens.push(token.core.to_lowercase());
+        tokens.push((token.core.to_lowercase(), !token.possessive.is_empty()));
     }
     (!tokens.is_empty()).then_some(tokens)
 }
@@ -202,14 +208,20 @@ pub fn correct(segments: &[&str], entries: &[Entry]) -> Option<Vec<Group>> {
     }
     let mut by_first: HashMap<String, Vec<Pattern>> = HashMap::new();
     for entry in entries {
+        let replacement_possessive = entry
+            .word
+            .split_whitespace()
+            .last()
+            .is_some_and(|last| !split_token(0, last).possessive.is_empty());
         for spelling in std::iter::once(&entry.word).chain(entry.sounds_like.iter()) {
             if let Some(tokens) = pattern_tokens(spelling) {
                 by_first
-                    .entry(tokens[0].clone())
+                    .entry(tokens[0].0.clone())
                     .or_default()
                     .push(Pattern {
                         tokens,
                         replacement: &entry.word,
+                        replacement_possessive,
                     });
             }
         }
@@ -239,13 +251,15 @@ pub fn correct(segments: &[&str], entries: &[Entry]) -> Option<Vec<Group>> {
             patterns.iter().find(|p| {
                 let n = p.tokens.len();
                 i + n <= tokens.len()
-                    && p.tokens.iter().zip(&lower[i..i + n]).all(|(a, b)| a == b)
-                    // Only the last word of a match may carry a possessive
-                    // or punctuation inside the run ("code, wright" is not
-                    // "code wright").
-                    && tokens[i..i + n - 1]
-                        .iter()
-                        .all(|t| t.possessive.is_empty() && t.trail.is_empty())
+                    // A word spelled with "'s" needs one in the transcript.
+                    // Only the last word of a match may carry one it is
+                    // spelled without ("clippy's"), or punctuation inside
+                    // the run ("code, wright" is not "code wright").
+                    && p.tokens.iter().enumerate().all(|(j, (core, possessive))| {
+                        let has = !tokens[i + j].possessive.is_empty();
+                        *core == lower[i + j] && (has == *possessive || (has && j == n - 1))
+                    })
+                    && tokens[i..i + n - 1].iter().all(|t| t.trail.is_empty())
                     && tokens[i + 1..i + n].iter().all(|t| t.lead.is_empty())
             })
         });
@@ -261,9 +275,14 @@ pub fn correct(segments: &[&str], entries: &[Entry]) -> Option<Vec<Group>> {
         let n = pattern.tokens.len();
         let first = &tokens[i];
         let last = &tokens[i + n - 1];
+        let possessive = if pattern.replacement_possessive {
+            ""
+        } else {
+            &last.possessive
+        };
         let replacement = format!(
             "{}{}{}{}",
-            first.lead, pattern.replacement, last.possessive, last.trail
+            first.lead, pattern.replacement, possessive, last.trail
         );
         let original: Vec<String> = tokens[i..i + n]
             .iter()
@@ -414,6 +433,34 @@ mod tests {
         let groups = correct(&[seg("Open clippy's,"), seg("(clipy)")], &entries).unwrap();
         assert_eq!(texts(&groups), vec!["Open Clipy's,", "(Clipy)"]);
         assert!(groups.iter().all(|g| g.changed));
+    }
+
+    #[test]
+    fn spellings_with_apostrophe_s_match_only_with_it() {
+        let entries = clean(vec![
+            entry("Let's Encrypt", &[]),
+            entry("McDonald's", &["mick donald's", "mac donald"]),
+        ])
+        .unwrap();
+        let fixed = |text: &str| correct(&[seg(text)], &entries).map(|g| g[0].text.clone());
+        assert_eq!(
+            fixed("renew the let’s encrypt cert").as_deref(),
+            Some("renew the Let's Encrypt cert")
+        );
+        assert_eq!(
+            fixed("let's encrypt's limits").as_deref(),
+            Some("Let's Encrypt's limits")
+        );
+        assert_eq!(
+            fixed("lunch at mick donald's.").as_deref(),
+            Some("lunch at McDonald's.")
+        );
+        assert_eq!(fixed("mcdonald’s").as_deref(), Some("McDonald's"));
+        // The word already ends in 's, so the transcript's is not added again.
+        assert_eq!(fixed("mac donald's").as_deref(), Some("McDonald's"));
+        // Without the 's it is another word.
+        assert_eq!(fixed("old mcdonald had a farm"), None);
+        assert_eq!(fixed("lets encrypt"), None);
     }
 
     #[test]
