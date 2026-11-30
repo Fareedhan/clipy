@@ -117,6 +117,20 @@ const OPEN_FAILED_RE = /No such file|Invalid data found|Permission denied|Is a d
 const DURATION_RE = /(?:^|\n) {2}Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
 
 /**
+ * An audio stream line of ffmpeg's header dump, such as
+ * `  Stream #0:1(eng): Audio: aac`: indented, and the first thing on its line.
+ * Metadata is printed as `key : value`, even on a value's continuation lines,
+ * so a title or comment that quotes a stream line cannot match. No `m` flag,
+ * for the same reason as DURATION_RE.
+ */
+const AUDIO_STREAM_RE = /(?:^|\n) +Stream #(\d+:\d+)[^\n]*: Audio:/g;
+
+/** Audio streams in the header dump. MPEG-TS programs can list the same input stream more than once; it counts once. */
+function countAudioStreamLines(header: string): number {
+  return new Set(Array.from(header.matchAll(AUDIO_STREAM_RE), (m) => m[1])).size;
+}
+
+/**
  * How long a media file is and whether it has audio, from ffmpeg's header
  * dump (the same ffmpeg as everything else here, so no ffprobe is needed).
  * A fragmented file with no header duration is decoded to its last
@@ -124,7 +138,7 @@ const DURATION_RE = /(?:^|\n) {2}Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
  */
 export async function probeMedia(inputPath: string, signal?: AbortSignal): Promise<{ durationSec: number | null; hasAudio: boolean }> {
   const header = await runFfmpeg(["-hide_banner", "-nostdin", "-i", ffmpegInput(inputPath)], signal, 64 * 1024);
-  const hasAudio = /Stream #\d+:\d+[^\n]*: Audio:/.test(header.stderr);
+  const hasAudio = countAudioStreamLines(header.stderr) > 0;
   const m = DURATION_RE.exec(header.stderr);
   if (m) return { durationSec: Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]), hasAudio };
   if (OPEN_FAILED_RE.test(header.stderr)) {
@@ -145,15 +159,11 @@ export async function probeMedia(inputPath: string, signal?: AbortSignal): Promi
  */
 export async function countAudioTracks(inputPath: string, signal?: AbortSignal): Promise<number> {
   const header = await runFfmpeg(["-hide_banner", "-nostdin", "-i", ffmpegInput(inputPath)], signal, 64 * 1024);
-  // MPEG-TS programs can list the same input stream more than once.
-  const streamIds = new Set<string>();
-  for (const [, id] of header.stderr.matchAll(/(?:^|\n)[ \t]*Stream #(\d+:\d+)[^:\r\n]*: Audio:/g)) {
-    streamIds.add(id);
-  }
-  if (streamIds.size === 0 && OPEN_FAILED_RE.test(header.stderr)) {
+  const streams = countAudioStreamLines(header.stderr);
+  if (streams === 0 && OPEN_FAILED_RE.test(header.stderr)) {
     throw new Error((await unreadableInput(inputPath, header.stderr)) ?? `ffmpeg could not read ${inputPath}`);
   }
-  return streamIds.size;
+  return streams;
 }
 
 /**
