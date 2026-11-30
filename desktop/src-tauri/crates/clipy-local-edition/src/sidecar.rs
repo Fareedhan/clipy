@@ -497,9 +497,17 @@ mod tests {
             };
             let count = open.entry(id).or_insert(0);
             *count += step;
-            assert!((0..=1).contains(count), "unpaired {} at {}", e.kind, e.time_ms);
+            assert!(
+                (0..=1).contains(count),
+                "unpaired {} at {}",
+                e.kind,
+                e.time_ms
+            );
         }
-        assert!(open.values().all(|count| *count == 0), "unreleased: {open:?}");
+        assert!(
+            open.values().all(|count| *count == 0),
+            "unreleased: {open:?}"
+        );
     }
 
     #[test]
@@ -512,7 +520,9 @@ mod tests {
         events.push(json!({"kind":"up","time_ms":1_000_100.0,"button":1,"x":200,"y":100}));
         events.push(json!({"kind":"key_down","time_ms":1_100_000.0,"key_code":59}));
         for k in 0..15 {
-            events.push(json!({"kind":"move","time_ms":1_100_000.0 + k as f64 * 100.0,"x":300 + k,"y":150}));
+            events.push(
+                json!({"kind":"move","time_ms":1_100_000.0 + k as f64 * 100.0,"x":300 + k,"y":150}),
+            );
         }
         events.push(json!({"kind":"key_up","time_ms":1_101_600.0,"key_code":59}));
 
@@ -537,7 +547,12 @@ mod tests {
         let input = provider_input(&[], &sidecar(events), 600_000);
         assert_whole_pairs(&input);
         let of = |kind: &str| -> Vec<f64> {
-            input.interactions.iter().filter(|e| e.kind == kind).map(|e| e.time_ms).collect()
+            input
+                .interactions
+                .iter()
+                .filter(|e| e.kind == kind)
+                .map(|e| e.time_ms)
+                .collect()
         };
         assert_eq!(input.interactions.len(), PROVIDER_EVENT_BUDGET);
         assert_eq!(of("move").len(), PROVIDER_EVENT_BUDGET / 4);
@@ -556,7 +571,13 @@ mod tests {
         key(&mut events, 599_200.5, 8);
         events.push(json!({"kind":"key_up","time_ms":599_400.5,"key_code":59}));
         let input = provider_input(&[], &sidecar(events), 700_000);
-        let codes = |code: f64| input.interactions.iter().filter(|e| e.key_code == Some(code)).count();
+        let codes = |code: f64| {
+            input
+                .interactions
+                .iter()
+                .filter(|e| e.key_code == Some(code))
+                .count()
+        };
         assert_eq!((codes(59.0), codes(8.0)), (2, 2));
     }
 
