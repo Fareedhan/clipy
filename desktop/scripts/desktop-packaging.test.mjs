@@ -230,7 +230,7 @@ function sherpaFixture(t) {
   const archives = path.join(root, "archives");
   mkdirSync(archives);
   // The real staging script; only host detection is substituted.
-  const run = (platform, archiveDir = archives) => spawnSync(process.execPath, [
+  const run = (platform, archiveDir = archives, targetDir = "") => spawnSync(process.execPath, [
     "--input-type=module", "-e",
     `import { syncBuiltinESMExports } from 'node:module';
      Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
@@ -240,7 +240,7 @@ function sherpaFixture(t) {
      catch (error) { console.error(error.message); process.exit(1); }`,
   ], {
     cwd: root,
-    env: { ...process.env, SHERPA_ONNX_ARCHIVE_DIR: archiveDir, CARGO_TARGET_DIR: "" },
+    env: { ...process.env, SHERPA_ONNX_ARCHIVE_DIR: archiveDir, CARGO_TARGET_DIR: targetDir },
     encoding: "utf8",
   });
   return { root, archives, run };
@@ -268,20 +268,32 @@ test("sherpa-onnx staging refuses an archive that does not match the pinned chec
 // The real archive is 8 MB; set SHERPA_ONNX_TEST_ARCHIVE_DIR to a folder that
 // holds it to run the full staging path.
 const realArchives = process.env.SHERPA_ONNX_TEST_ARCHIVE_DIR;
-test("sherpa-onnx staging verifies, scrubs the build cache and stages two DLLs", {
+test("sherpa-onnx staging restores verified import libraries at Cargo's cached link path", {
   skip: !realArchives || !existsSync(path.join(realArchives ?? "", SHERPA_ARCHIVE)),
 }, (t) => {
   const { root, run } = sherpaFixture(t);
-  const cache = path.join(root, "src-tauri/target/sherpa-onnx-prebuilt");
+  const targetDir = path.join(root, "shared-target");
+  const cache = path.join(targetDir, "sherpa-onnx-prebuilt");
   const stem = SHERPA_ARCHIVE.replace(/\.tar\.bz2$/, "");
-  mkdirSync(path.join(cache, stem, "lib"), { recursive: true });
+  const libDir = path.join(cache, stem, "lib");
+  mkdirSync(libDir, { recursive: true });
+  writeFileSync(path.join(libDir, "stale.lib"), "unverified extracted file");
   writeFileSync(path.join(cache, SHERPA_ARCHIVE), "unverified download");
-  const result = run("win32", realArchives);
+  const result = run("win32", realArchives, targetDir);
   assert.equal(result.status, 0, result.stderr);
   const staged = JSON.parse(result.stdout.trim().split("\n").at(-1));
   assert.equal(staged.archiveDir, path.resolve(realArchives));
   assert.deepEqual(staged.dlls, ["onnxruntime.dll", "sherpa-onnx-c-api.dll"]);
   assert.deepEqual(readdirSync(path.join(root, "src-tauri/sherpa-bin")).sort(), staged.dlls);
   assert.equal(existsSync(path.join(cache, SHERPA_ARCHIVE)), false, "unverified cached archive removed");
-  assert.equal(existsSync(path.join(cache, stem)), false, "copy unpacked from it removed");
+  assert.equal(existsSync(path.join(libDir, "stale.lib")), false, "unverified extracted file removed");
+  for (const lib of ["sherpa-onnx-c-api.lib", "onnxruntime.lib"]) {
+    assert.ok(existsSync(path.join(libDir, lib)), `verified ${lib} staged for the linker`);
+  }
+
+  // A restored Rust cache can contain build artifacts without the native archive.
+  rmSync(path.join(libDir, "sherpa-onnx-c-api.lib"));
+  const restaged = run("win32", realArchives, targetDir);
+  assert.equal(restaged.status, 0, restaged.stderr);
+  assert.ok(existsSync(path.join(libDir, "sherpa-onnx-c-api.lib")));
 });
