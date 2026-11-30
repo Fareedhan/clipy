@@ -53,7 +53,9 @@ fn openai_compatible_sends_verbose_json_form_with_bearer_key() {
     };
     let t = transcribe_with_provider(&pcm, &config, &cancel).unwrap();
     assert_eq!(t.engine, "openai-compatible:whisper-1");
-    assert_eq!(t.language.as_deref(), Some("english"));
+    // Whisper's own name ("english"), normalized to its ISO 639-1 code so
+    // cleanup's is_english() (which only knows "en"/"eng") recognizes it.
+    assert_eq!(t.language.as_deref(), Some("en"));
     assert_eq!(
         t.segments,
         vec![Segment {

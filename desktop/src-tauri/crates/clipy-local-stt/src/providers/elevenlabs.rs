@@ -88,7 +88,9 @@ pub(crate) fn transcribe(
     Ok(Transcript {
         segments,
         engine: engine_name(PROVIDER, Some(model)),
-        language: parsed.language_code,
+        // ElevenLabs documents language_code as ISO 639-3 ("eng"); normalize
+        // it to the same form every other provider's value comes out as.
+        language: super::language::language_code(parsed.language_code.as_deref()),
         gaps: Vec::new(),
     })
 }
