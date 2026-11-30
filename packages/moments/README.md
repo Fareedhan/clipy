@@ -21,7 +21,8 @@ It is the same planner Clipy's hosted service runs, packaged to run on your mach
 |---|---|
 | `fused` | A spoken cue that lines up with a click. The reason names what was clicked, and the frame is taken at the click. |
 | `flare`, `draw` | A spoken cue near a Flare or a drawing. The gesture marks the spot, and the cue gives the reason. |
-| `spoken` | A spoken cue with no gesture to anchor it. |
+| `hover` | A spoken cue pinned to where the pointer rested nearby, or was still at that moment. |
+| `spoken` | A spoken cue with nothing to anchor it. It has no `x`, `y`. |
 
 With an empty transcript the model is never asked, whatever provider is set.
 
