@@ -1656,6 +1656,8 @@ async fn run_native_studio_export(
         .map_err(|e| format!("start local export: {e}"))?
     };
 
+    let _ = std::fs::remove_file(&payload_path);
+
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
