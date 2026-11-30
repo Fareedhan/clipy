@@ -1723,6 +1723,37 @@ describe("upload progress", () => {
     expect(input.progress.at(-1)).toBe(1);
   });
 
+  it.each([
+    { name: "deepgram", status: 429 },
+    { name: "deepgram", status: 503 },
+    { name: "elevenlabs", status: 429 },
+    { name: "elevenlabs", status: 503 },
+  ])("stays strictly increasing for $name when upload is retried after $status", async ({ name, status }) => {
+    const input = await audioInput(16);
+    let attempts = 0;
+    server = await fakeServer((_req, res) => {
+      attempts++;
+      if (attempts === 1) {
+        res.writeHead(status, { "retry-after": "0" });
+        res.end();
+        return;
+      }
+      if (name === "deepgram") {
+        json(res, { results: { utterances: [{ start: 0, end: 1, transcript: "Hi." }] } });
+      } else {
+        json(res, { text: "Hi.", words: [{ text: "Hi.", start: 0, end: 1, type: "word" }] });
+      }
+    });
+    if (name === "deepgram") {
+      await transcribeDeepgram(input, { apiKey: KEY, baseUrl: server.url });
+    } else {
+      await transcribeElevenLabs(input, { apiKey: KEY, baseUrl: server.url });
+    }
+    expect(attempts).toBe(2);
+    assertStrictlyIncreasing(input.progress, 5, 1);
+    expect(input.progress.at(-1)).toBe(1);
+  });
+
   it("forwards byte progress from request() across slices", async () => {
     const body = new Uint8Array(256 * 1024).fill(7);
     const seen: Array<{ sent: number; total: number }> = [];
