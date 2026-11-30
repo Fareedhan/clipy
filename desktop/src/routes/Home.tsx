@@ -1805,8 +1805,8 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
     });
     // The panel may open mid-processing; pick up a job already under way.
     listLocalRecordings()
-      .then((rows) => {
-        const active = rows.find((row) => LOCAL_ACTIVE_STAGES.has(row.stage));
+      .then(({ recordings }) => {
+        const active = recordings.find((row) => LOCAL_ACTIVE_STAGES.has(row.stage));
         if (active) setLocalJob((current) => current ?? active);
       })
       .catch(() => {});

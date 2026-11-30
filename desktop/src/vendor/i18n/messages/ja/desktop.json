@@ -127,6 +127,7 @@
     "openingSignIn": "サインインを開いています…",
     "signInToRecord": "サインインしてローカルに録画",
     "totalOnDevice": "この {device} に {size} · 保持しない録画は {days} 日後に削除",
+    "totalOnDeviceNever": "この {device} に {size} · 自動では削除されません",
     "windowsAudio": "音声は Clipy のサーバーで文字起こしされ、その後サーバーから削除されます。動画はこの PC に残ります。",
     "hidePrevious": "以前の録画を非表示",
     "previous": "以前の録画（{count}）",
@@ -250,7 +251,15 @@
     "shortcutsHint": "フィールドをクリックしてキーを押してください。",
     "localInfo": "ローカル録画とその AREC コンテキストは、この {device} の Clipy フォルダーに保存され、保持しない場合は {days} 日後に削除されます。クラウド録画は、アップロードが終わるまでだけローカルにコピーを残します。",
     "localEditionInfo": "ローカル録画とその AREC コンテキストは、この {device} の Clipy フォルダーに保存され、保持しない場合は {days} 日後に削除されます。",
+    "localEditionInfoNever": "ローカル録画とその AREC コンテキストは、この {device} の Clipy フォルダーに保存され、自動では削除されません。",
+    "localInfoNever": "ローカル録画とその AREC コンテキストは、この {device} の Clipy フォルダーに保存され、自動では削除されません。クラウド録画は、アップロードが終わるまでだけローカルにコピーを残します。",
     "localInfoWindows": "Local AI は音声を Clipy のサーバーで文字起こしし、その後サーバーから削除します。動画はこの PC から出ません。",
+    "retention": {
+      "title": "ローカル録画の保存期間",
+      "subtitle": "保持しない古い録画はゴミ箱に移動します。",
+      "days": "{days} 日",
+      "never": "削除しない"
+    },
     "openArec": {
       "title": "AREC の準備ができたら開く",
       "subtitle": "ローカル録画は終わるとすぐにビューアーで開きます。オフの場合はウィンドウは開きませんが、AREC のパスはどちらの場合もコピーされ、エージェントにすぐ貼り付けられます。"

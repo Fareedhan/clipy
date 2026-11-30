@@ -8,6 +8,7 @@ import {
   getRecorderShortcuts,
   setClipboardHistoryEnabled,
   setLaunchAtLogin,
+  setLocalRetentionDays,
   type AudioDeviceDto,
   type AudioOptionsDto,
   type CameraLookDto,
@@ -104,9 +105,6 @@ export interface SettingsSheetProps {
  * app; the sheet is the reorganisation, plus the shortcut editor and the
  * local-recordings home.
  */
-/** Same as RETENTION_DAYS in LocalModePanel: how long unkept local recordings stay. */
-const LOCAL_RETENTION_DAYS = 14;
-
 export function SettingsSheet(p: SettingsSheetProps) {
   const t = useTranslations("desktop.settings");
   const language = useLanguageChoice();
@@ -125,6 +123,9 @@ export function SettingsSheet(p: SettingsSheetProps) {
   const [saving, setSaving] = useState<string | null>(null);
   const [clipboardHistory, setClipboardHistory] = useState<boolean | null>(null);
   const [clipboardError, setClipboardError] = useState<string | null>(null);
+  // Rust owns the retention period: null until the first listing reports it.
+  const [retentionDays, setRetentionDays] = useState<number | null>(null);
+  const [retentionError, setRetentionError] = useState<string | null>(null);
 
   // The subtitle names the key that actually opens the picker right now.
   const [clipboardKey, setClipboardKey] = useState<RecorderShortcutDto | null>(null);
@@ -186,6 +187,19 @@ export function SettingsSheet(p: SettingsSheetProps) {
       window.removeEventListener("focus", refresh);
     };
   }, []);
+
+  const chooseRetention = async (days: number) => {
+    setSaving("retention");
+    setRetentionError(null);
+    try {
+      await setLocalRetentionDays(days);
+      setRetentionDays(days);
+    } catch (err) {
+      setRetentionError(String(err));
+    } finally {
+      setSaving(null);
+    }
+  };
 
   const guarded = async (key: string, action: () => Promise<void>) => {
     setSaving(key);
@@ -548,15 +562,32 @@ export function SettingsSheet(p: SettingsSheetProps) {
                 <Icon name="info" size={18} />
               </span>
               <p className="text-[12px] leading-snug text-ink-secondary">
-                {t(
-                  LOCAL_EDITION
-                    ? "localEditionInfo"
-                    : "localInfo",
-                  { device: deviceName, days: LOCAL_RETENTION_DAYS },
-                )}
+                {retentionDays !== null && (retentionDays === 0
+                  ? t(LOCAL_EDITION ? "localEditionInfoNever" : "localInfoNever", { device: deviceName })
+                  : t(LOCAL_EDITION ? "localEditionInfo" : "localInfo", { device: deviceName, days: retentionDays }))}
                 {!LOCAL_EDITION && isWindows && ` ${t("localInfoWindows")}`}
               </p>
             </div>
+            {retentionDays !== null && (
+              <SettingRow
+                title={t("retention.title")}
+                subtitle={t("retention.subtitle")}
+                trailing={
+                  <InlineSelect<string>
+                    ariaLabel={t("retention.title")}
+                    value={String(retentionDays)}
+                    onChange={(v) => {
+                      if (saving !== "retention") void chooseRetention(Number(v));
+                    }}
+                    items={[
+                      ...[7, 14, 30].map((days) => ({ value: String(days), label: t("retention.days", { days }) })),
+                      { value: "0", label: t("retention.never") },
+                    ]}
+                  />
+                }
+              />
+            )}
+            {retentionError && <p role="alert" className="px-5 pt-2 text-[12px] text-flash-600">{retentionError}</p>}
             <SettingRow
               title={t("openArec.title")}
               subtitle={t("openArec.subtitle")}
@@ -570,7 +601,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
               }
             />
             <div className="[&>section]:mx-5 [&>section]:mt-0">
-              <LocalModePanel signedIn={LOCAL_EDITION || Boolean(p.user)} />
+              <LocalModePanel signedIn={LOCAL_EDITION || Boolean(p.user)} onRetentionDays={setRetentionDays} />
             </div>
 
             {LOCAL_EDITION ? <LocalPreferences version={p.version} onWhatsNew={() => void showWhatsNewWindow().catch(() => {})} /> : <SectionTitle>{t("sections.clipy")}</SectionTitle>}
