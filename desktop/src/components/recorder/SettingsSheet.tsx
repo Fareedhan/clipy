@@ -37,7 +37,7 @@ import { TranscriptionDictionary } from "./TranscriptionDictionary";
 import { TranscriptCleanup } from "./TranscriptCleanup";
 import { TranscriptionSettings } from "./TranscriptionSettings";
 import { WindowCaptureChoice } from "./WindowCaptureChoice";
-import { Icon, InlineSelect, PrimaryButton, ScreenHeader, SectionTitle, SettingRow, Switch, Tabs, type IconName } from "./ui";
+import { Icon, InlineSelect, PrimaryButton, ScreenHeader, SectionTitle, SettingRow, Switch, Tabs, tabKeyTarget, type IconName } from "./ui";
 
 export type SettingsTab = "enhance" | "video" | "transcription" | "preferences" | "shortcuts";
 
@@ -714,7 +714,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
   );
 
   if (p.layout === "window") {
-    return <SettingsWindowLayout title={t("title")} tabs={tabs} tab={tab} onTab={setTab} body={body} />;
+    return <SettingsWindowLayout title={t("title")} tabs={tabs} tab={tab} onTab={setTab} body={body} panelId={panelId} />;
   }
 
   return (
@@ -774,16 +774,19 @@ function SettingsWindowLayout({
   tab,
   onTab,
   body,
+  panelId,
 }: {
   title: string;
   tabs: Array<{ value: SettingsTab; label: string }>;
   tab: SettingsTab;
   onTab: (tab: SettingsTab) => void;
   body: ReactNode;
+  panelId: string;
 }) {
+  const buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const current = tabs.find((item) => item.value === tab)?.label ?? title;
   return (
-    <main className="flex h-screen w-screen overflow-hidden bg-surface text-ink-text">
+    <main className="clipy-settings flex h-screen w-screen overflow-hidden bg-surface text-ink-text">
       <nav
         data-tauri-drag-region
         aria-label={title}
@@ -792,14 +795,27 @@ function SettingsWindowLayout({
         <p data-tauri-drag-region className="mb-3 px-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
           {title}
         </p>
-        <div className="flex flex-col gap-0.5" role="tablist" aria-orientation="vertical">
-          {tabs.map((item) => {
+        <div className="flex flex-col gap-0.5" role="tablist" aria-label={title} aria-orientation="vertical">
+          {tabs.map((item, i) => {
             const active = item.value === tab;
             return (
               <button
                 key={item.value}
+                ref={(el) => {
+                  buttons.current[i] = el;
+                }}
                 type="button"
                 role="tab"
+                id={`${panelId}-${item.value}`}
+                aria-controls={panelId}
+                tabIndex={active ? 0 : -1}
+                onKeyDown={(event) => {
+                  const next = tabKeyTarget(event.key, i, tabs.length, "vertical");
+                  if (next === null) return;
+                  event.preventDefault();
+                  buttons.current[next]?.focus();
+                  onTab(tabs[next].value);
+                }}
                 aria-selected={active}
                 onClick={() => onTab(item.value)}
                 className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13.5px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-flash-500/50 ${
@@ -821,7 +837,7 @@ function SettingsWindowLayout({
             {current}
           </h1>
         </header>
-        <div className="clipy-scroll">
+        <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${tab}`} className="clipy-scroll">
           <div className="mx-auto w-full max-w-[680px] px-3 pb-8">{body}</div>
         </div>
       </section>
