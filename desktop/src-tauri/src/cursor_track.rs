@@ -759,9 +759,9 @@ fn poll_loop(
     #[cfg(not(target_os = "macos"))]
     let _ = (&capture_timeline, &capture);
     let mut last_pos: Option<(i32, i32)> = None;
-    // device_query returns up to a handful of buttons; tracking 5 is
-    // enough for left/middle/right + back/forward and matches the typical
-    // mouse shape. Index 0 in `button_pressed` is the left button.
+    // Tracking 5 buttons is enough for left/right/middle + back/forward
+    // and matches the typical mouse shape. Index 0 of a sample's `buttons`
+    // is the left button, recorded as button 1.
     let mut last_buttons: [bool; 5] = [false; 5];
     let mut last_keys: [bool; KEY_STATES] = [false; KEY_STATES];
     // The overlay is reset to off when the recording's cursor-trail session
@@ -2514,12 +2514,19 @@ pub(crate) fn current_primary_button_active() -> bool {
     let Some(device) = DeviceState::checked_new() else {
         return false;
     };
-    device
-        .get_mouse()
-        .button_pressed
-        .first()
-        .copied()
-        .unwrap_or(false)
+    device_query_buttons(&device.get_mouse().button_pressed)[0]
+}
+
+/// `device_query` numbers buttons from 1: `button_pressed[0]` is always
+/// false, then come left, right, middle, back and forward (on Windows).
+/// Returns them from index 0, the left button, as the macOS sampler does.
+#[cfg(any(not(target_os = "macos"), test))]
+fn device_query_buttons(button_pressed: &[bool]) -> [bool; 5] {
+    let mut buttons = [false; 5];
+    for (index, slot) in buttons.iter_mut().enumerate() {
+        *slot = button_pressed.get(index + 1).copied().unwrap_or(false);
+    }
+    buttons
 }
 
 #[cfg(target_os = "macos")]
@@ -2731,14 +2738,10 @@ fn current_keyboard_state() -> Option<[bool; KEY_STATES]> {
 #[cfg(not(target_os = "macos"))]
 fn current_mouse_sample(device: &DeviceState) -> Option<MouseSample> {
     let mouse = device.get_mouse();
-    let mut buttons = [false; 5];
-    for (index, slot) in buttons.iter_mut().enumerate() {
-        *slot = mouse.button_pressed.get(index).copied().unwrap_or(false);
-    }
     Some(MouseSample {
         x: mouse.coords.0,
         y: mouse.coords.1,
-        buttons,
+        buttons: device_query_buttons(&mouse.button_pressed),
         cursor_type: current_cursor_type(),
     })
 }
@@ -2763,6 +2766,19 @@ fn current_coord_space() -> CoordSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_query_buttons_start_at_the_left_button() {
+        // device_query on Windows: [unused, left, right, middle, back, forward].
+        for slot in 1..6 {
+            let mut state = [false; 6];
+            state[slot] = true;
+            let pressed = device_query_buttons(&state).iter().position(|&down| down);
+            assert_eq!(pressed, Some(slot - 1), "device_query slot {slot}");
+        }
+        // The unused first slot is never a press, and a short list is padded.
+        assert_eq!(device_query_buttons(&[true]), [false; 5]);
+    }
 
     #[test]
     fn sidecar_keeps_modifier_codes_so_flares_and_chords_still_read() {
