@@ -94,11 +94,25 @@ async function scrubBuildCache(targetDir) {
   }
 }
 
+/**
+ * The tar that can unpack `archive` on this host. On Windows that is the
+ * bsdtar in System32 (Windows 10 1803 and later), not whichever `tar` comes
+ * first on PATH: from Git Bash or MSYS2 that is GNU tar, which reads the
+ * archive path `C:\...` as a file on the remote host `C` ("Cannot connect to
+ * C: resolve failed"), so staging failed for anyone building from those
+ * shells.
+ */
+export function tarCommand() {
+  if (platform !== "win32") return "tar";
+  const systemTar = path.join(env.SystemRoot ?? env.windir ?? "C:\\Windows", "System32", "tar.exe");
+  return existsSync(systemTar) ? systemTar : "tar";
+}
+
 function extractDlls(archive, destDir, targetDir) {
   const temp = mkdtempSync(path.join(targetDir, ".sherpa-extract-"));
   try {
     const members = DLLS.map((dll) => `${STEM}/lib/${dll}`);
-    const result = spawnSync("tar", ["-xjf", archive, "-C", temp, ...members], { encoding: "utf8" });
+    const result = spawnSync(tarCommand(), ["-xjf", archive, "-C", temp, ...members], { encoding: "utf8" });
     if (result.status !== 0) {
       throw new Error(`could not unpack ${ARCHIVE}: ${result.stderr || result.error}`);
     }
