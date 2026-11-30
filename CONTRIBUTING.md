@@ -151,6 +151,7 @@ pnpm exec tsc --noEmit
 bash scripts/test-rust.sh --locked --lib  # macOS
 node --test scripts/desktop-packaging.test.mjs scripts/speech-permissions.test.mjs
 pnpm tauri:dev                    # run the desktop app
+pnpm exec node scripts/tauri-local.mjs build --debug --bundles app  # macOS: Local mode needs a .app bundle (pnpm tauri:dev is unbundled)
 pnpm tauri:build                  # build the app bundle or installer
 ```
 
