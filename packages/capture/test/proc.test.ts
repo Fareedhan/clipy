@@ -2,7 +2,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createRunner, ffmpegPath, ffprobePath, findExecutable } from "../src/proc.js";
+import { checkCapture } from "../src/check.js";
+import { createRunner, ffmpegPath, ffprobePath, findExecutable, realRunner } from "../src/proc.js";
 
 const tempDirs: string[] = [];
 
@@ -117,6 +118,18 @@ describe("findExecutable on Windows", () => {
   });
 });
 
+describe("realRunner", () => {
+  it("answers a null status when the command cannot be spawned at all", async () => {
+    // A NUL byte makes execFile throw on every OS.
+    await expect(realRunner(process.execPath, ["\0"])).resolves.toEqual({ status: null, stdout: "", stderr: "" });
+  });
+
+  it.skipIf(process.platform !== "win32")("answers a null status for a Windows batch file", async () => {
+    const cmd = stub(tempDir(), "ffmpeg.cmd");
+    expect((await realRunner(cmd, [])).status).toBeNull();
+  });
+});
+
 describe("ffmpegPath", () => {
   it("prefers CLIPY_FFMPEG over a copy on PATH", () => {
     const onPath = tempDir();
@@ -150,6 +163,40 @@ describe("ffmpegPath", () => {
     const ffmpeg = stub(dir, "ffmpeg");
     expect(ffmpegPath("linux", { PATH: dir })).toBe(ffmpeg);
     expect(ffmpegPath("linux", { PATH: tempDir() })).toBeNull();
+  });
+});
+
+describe("Windows batch files", () => {
+  const PATHEXT = ".COM;.EXE;.BAT;.CMD";
+
+  it("keeps looking for an ffmpeg.exe later on PATH", () => {
+    for (const shim of ["ffmpeg.CMD", "ffmpeg.BAT"]) {
+      const shims = tempDir();
+      stub(shims, shim);
+      const dir = tempDir();
+      const exe = stub(dir, "ffmpeg.EXE");
+      const PATH = [shims, dir].join(";");
+      expect(ffmpegPath("win32", { PATH, PATHEXT })).toBe(exe);
+      expect(ffmpegPath("win32", { PATH, PATHEXT, CLIPY_FFMPEG: "ffmpeg" })).toBe(exe);
+      expect(ffmpegPath("win32", { PATH: shims, PATHEXT })).toBeNull();
+    }
+  });
+
+  it("does the same for ffprobe", () => {
+    const shims = tempDir();
+    stub(shims, "ffprobe.CMD");
+    const dir = tempDir();
+    const exe = stub(dir, "ffprobe.EXE");
+    const PATH = [shims, dir].join(";");
+    expect(ffprobePath("win32", { PATH, PATHEXT })).toBe(exe);
+    expect(ffprobePath("win32", { PATH, PATHEXT, CLIPY_FFPROBE: "ffprobe" })).toBe(exe);
+  });
+
+  it.skipIf(process.platform !== "win32")("reports a CLIPY_FFMPEG batch file as a problem instead of throwing", async () => {
+    const cmd = stub(tempDir(), "ffmpeg.cmd");
+    const check = await checkCapture("win32", { env: { ...process.env, CLIPY_FFMPEG: cmd } });
+    expect(check.ok).toBe(false);
+    expect(check.problems).toEqual([`ffmpeg at ${cmd} could not be run`]);
   });
 });
 
