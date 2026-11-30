@@ -212,6 +212,16 @@ describe("downloadModel", () => {
     expect(server.requests.length).toBe(requests);
   });
 
+  it("repairs a marked install even when the damaged file has the expected size", async () => {
+    pointMultilingualAtServer();
+    const root = tempDir();
+    const dir = await downloadModel("multilingual", { modelDir: root });
+    const encoder = join(dir, "encoder.int8.onnx");
+    writeFileSync(encoder, "bad-bytes"); // Same length as "enc-bytes".
+    await downloadModel("multilingual", { modelDir: root });
+    expect(readFileSync(encoder, "utf8")).toBe("enc-bytes");
+  });
+
   it("installs nothing when a checksum fails and leaves no partial folder", async () => {
     pointMultilingualAtServer(true);
     const root = tempDir();
@@ -261,6 +271,14 @@ describe("downloadModel", () => {
     expect(readdirSync(dir).sort()).toEqual([".installed.json", "model.int8.onnx", "tokens.txt"]);
     expect(readFileSync(join(dir, "model.int8.onnx"), "utf8")).toBe("model-bytes");
     expect(modelStatus("english-fast", root).installed).toBe(true);
+
+    // The downloaded archive is gone. Verify the files that were installed from it.
+    const requests = server.requests.length;
+    await downloadModel("english-fast", { modelDir: root });
+    expect(server.requests.length).toBe(requests);
+    writeFileSync(join(dir, "tokens.txt"), "broken-bytes");
+    await downloadModel("english-fast", { modelDir: root });
+    expect(readFileSync(join(dir, "tokens.txt"), "utf8")).toBe("tokens-bytes");
   });
 
   it.runIf(hasCommand("bzip2"))("extracts a multi-chunk member by its long name and honours cancellation before unpacking", async () => {
