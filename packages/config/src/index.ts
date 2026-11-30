@@ -466,7 +466,13 @@ export function saveConfig(patch: Partial<StoredConfig>, env: NodeJS.ProcessEnv 
   if (!parsed.success) throw new ConfigError(`Cannot save settings: ${describeIssues(parsed.error)}.`);
 
   const target = saveTarget(path);
-  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+  const cannotWrite = (error: unknown) =>
+    new ConfigError(`Cannot write the config file ${path} (${(error as NodeJS.ErrnoException).code ?? "unknown error"}).`);
+  try {
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+  } catch (error) {
+    throw cannotWrite(error);
+  }
   const temp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     writeFileSync(temp, `${JSON.stringify(parsed.data, null, 2)}\n`, { mode: 0o600 });
@@ -474,7 +480,6 @@ export function saveConfig(patch: Partial<StoredConfig>, env: NodeJS.ProcessEnv 
     renameSync(temp, target);
   } catch (error) {
     rmSync(temp, { force: true });
-    const code = (error as NodeJS.ErrnoException).code;
-    throw new ConfigError(`Cannot write the config file ${path} (${code ?? "unknown error"}).`);
+    throw cannotWrite(error);
   }
 }
