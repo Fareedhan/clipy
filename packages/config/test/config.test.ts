@@ -632,7 +632,8 @@ describe("a malformed file", () => {
 
   it("says how many problems it left out past the first five", () => {
     writeConfig({
-      version: 2,
+      // Not a number: a number above 1 is a newer file, reported on its own.
+      version: "two",
       model: { preset: "anthropic", apiKey: "", model: "", baseUrl: "ftp://example.com" },
       transcription: { kind: "local", model: "tiny" },
     });
