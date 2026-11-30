@@ -55,34 +55,84 @@ const BUTTONS: [bit: number, button: number][] = [
   [4, 3],
 ];
 
+/** One recorded stretch of a capture, between a start (or resume) and a pause (or stop). */
+export interface RecordedSegment {
+  /** Epoch ms when this segment's ffmpeg began recording. */
+  startedAt: number;
+  /** Epoch ms when it stopped; left open while the segment is still recording. */
+  endedAt?: number;
+  /**
+   * The segment's true length in the finished video, in ms, when it is known.
+   * ffmpeg can record a little past `endedAt` (it flushes a final fragment), so
+   * this is preferred when placing later segments on the timeline; it falls
+   * back to the wall-clock span.
+   */
+  videoMs?: number;
+}
+
+/** The segment's length on the video clock, or Infinity while it is still recording. */
+function segmentCap(seg: RecordedSegment): number {
+  if (seg.videoMs !== undefined) return Math.max(0, seg.videoMs);
+  if (seg.endedAt !== undefined) return Math.max(0, seg.endedAt - seg.startedAt);
+  return Infinity;
+}
+
 /**
- * Turn polled samples into interaction events on the recording clock.
+ * Turn polled samples into interaction events on the recording clock, across
+ * one or more recorded segments. A capture that was paused is several segments;
+ * the pauses between them are left out, so each segment begins on the clock
+ * where the previous one ended, and samples taken while paused are dropped.
+ * `maxDurationMs`, when given, clamps every event to the video's length.
  *
- * - Times are ms since `startedAt`; samples after `endedAt` are dropped.
- * - A move is emitted only when the position changes. The position held when
- *   recording starts is emitted once at time 0.
- * - A button that goes down during the recording emits `down`, and `up` when
- *   it is released. A button already held at start emits nothing until it is
- *   pressed again, so every `up` has its `down`. When `endedAt` is given, any
- *   button still down at the end gets an `up` at `endedAt` at the last known
- *   position, so every `down` has an `up`.
+ * - Times are ms from the first segment's start. A move is emitted only when
+ *   the position changes; the position held when recording starts is emitted
+ *   once at time 0.
+ * - A button that goes down during a segment emits `down`, and `up` when it is
+ *   released. A button already held at the first start emits nothing until it
+ *   is pressed again, so every `up` has its `down`. Once the last segment has
+ *   ended, any button still down gets an `up` at the end, so every `down` has
+ *   an `up`.
  */
-export function samplesToEvents(samples: readonly PointerSample[], startedAt: number, endedAt?: number): InteractionEvent[] {
-  if (endedAt !== undefined && endedAt < startedAt) return [];
+export function samplesToEventsInSegments(
+  samples: readonly PointerSample[],
+  segments: readonly RecordedSegment[],
+  maxDurationMs?: number,
+): InteractionEvent[] {
+  if (segments.length === 0) return [];
+  if (segments[0].endedAt !== undefined && segments[0].endedAt < segments[0].startedAt) return [];
   const sorted = [...samples].sort((a, b) => a.t - b.t);
+
+  // Where each segment begins on the video clock (the earlier segments' lengths).
+  const offsets: number[] = [0];
+  for (let i = 1; i < segments.length; i++) {
+    const length = segmentCap(segments[i - 1]);
+    offsets.push(offsets[i - 1] + (Number.isFinite(length) ? length : 0));
+  }
+  const clamp = (t: number) => (maxDurationMs === undefined ? t : Math.min(t, maxDurationMs));
+
+  const firstStart = segments[0].startedAt;
   const events: InteractionEvent[] = [];
+  // The last sample before the recording places the pointer at its start,
+  // even when no later sample lands inside it.
   let i = 0;
-  while (i < sorted.length && sorted[i].t < startedAt) i++;
+  while (i < sorted.length && sorted[i].t < firstStart) i++;
   const preStart = sorted[i - 1];
   let last: { x: number; y: number } | undefined = preStart;
-  let buttons = preStart?.buttons;
+  let buttons: number | undefined = preStart?.buttons;
   if (preStart) events.push({ kind: "move", time_ms: 0, x: preStart.x, y: preStart.y });
   const down = new Set<number>();
+  let seg = 0;
   for (; i < sorted.length; i++) {
     const s = sorted[i];
-    if (endedAt !== undefined && s.t > endedAt) break;
+    // Skip past any segment (and the pause after it) this sample lands beyond.
+    while (seg < segments.length && segments[seg].endedAt !== undefined && s.t > segments[seg].endedAt!) seg++;
+    if (seg >= segments.length) break;
+    if (s.t < segments[seg].startedAt) continue; // taken while paused
     buttons ??= s.buttons;
-    const time = Math.round(s.t - startedAt);
+    // Cap the offset into a segment at its own length, so a sample in the tail
+    // (after that segment's video ended) never spills into the next segment.
+    const into = Math.min(s.t - segments[seg].startedAt, segmentCap(segments[seg]));
+    const time = clamp(Math.round(offsets[seg] + into));
     if (!last || last.x !== s.x || last.y !== s.y) {
       events.push({ kind: "move", time_ms: time, x: s.x, y: s.y });
       last = { x: s.x, y: s.y };
@@ -100,8 +150,9 @@ export function samplesToEvents(samples: readonly PointerSample[], startedAt: nu
     }
     buttons = s.buttons;
   }
-  if (endedAt !== undefined && down.size > 0 && last) {
-    const endTime = Math.round(endedAt - startedAt);
+  const lastSeg = segments[segments.length - 1];
+  if (lastSeg.endedAt !== undefined && down.size > 0 && last) {
+    const endTime = clamp(Math.round(offsets[segments.length - 1] + segmentCap(lastSeg)));
     for (const [, button] of BUTTONS) {
       if (down.has(button)) {
         events.push({ kind: "up", time_ms: endTime, x: last.x, y: last.y, button });
@@ -125,6 +176,17 @@ export function pointerGapWarning(samples: readonly PointerSample[], endedAt: nu
   const gapMs = endedAt - samples.reduce((latest, s) => Math.max(latest, s.t), 0);
   if (gapMs <= POINTER_GAP_LIMIT_MS) return null;
   return `pointer positions stopped ${Math.round(gapMs / 1000)}s before the recording ended; later moves and clicks are missing`;
+}
+
+/**
+ * Turn polled samples into interaction events on the recording clock of a
+ * single, unpaused recording: times are ms since `startedAt`, and samples after
+ * `endedAt` are dropped. See {@link samplesToEventsInSegments} for the move and
+ * button rules.
+ */
+export function samplesToEvents(samples: readonly PointerSample[], startedAt: number, endedAt?: number): InteractionEvent[] {
+  if (endedAt !== undefined && endedAt < startedAt) return [];
+  return samplesToEventsInSegments(samples, [{ startedAt, endedAt }]);
 }
 
 // ---------------------------------------------------------------------------

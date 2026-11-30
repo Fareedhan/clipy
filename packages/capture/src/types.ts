@@ -75,6 +75,17 @@ export interface CaptureSession {
    * stop() still has to be called to collect the result.
    */
   readonly ended: Promise<void>;
+  /**
+   * Pause recording until resume(). ffmpeg cannot pause a screen grab, so this
+   * ends the current video segment; resume() records the next one and stop()
+   * joins them into the output file. The paused stretch is left out of the
+   * video and pointer samples taken while paused are dropped, so durationMs and
+   * the interaction times count only recorded time. Pausing a capture that is
+   * already paused does nothing.
+   */
+  pause(): Promise<void>;
+  /** Start a new segment after pause(). Does nothing if already recording. */
+  resume(): Promise<void>;
   stop(): Promise<CaptureResult>;
   abort(): Promise<void>;
 }
