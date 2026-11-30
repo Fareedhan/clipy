@@ -211,4 +211,25 @@ describe.skipIf(!hasFfmpeg)("an input ffmpeg cannot read", () => {
       await expect(transcribe(locked, config)).rejects.toThrow(`${locked} cannot be opened: permission denied`);
     });
   });
+
+  // Choosing a track reads the track list first, which used to give only "ffmpeg could not read".
+  describe.each([0, "mix"] as const)("with audioTrack %s", (track) => {
+    const config = { kind: "openai-compatible", baseUrl: "http://127.0.0.1:9", apiKey: "k", model: "m" } as const;
+
+    it("says when the file does not exist", async () => {
+      const missing = join(dir, "missing.mp4");
+      await expect(transcribe(missing, config, { audioTrack: track })).rejects.toThrow(`${missing} does not exist`);
+    });
+
+    it("says when the file is not a video or audio file", async () => {
+      const text = join(dir, "notes.txt");
+      writeFileSync(text, "just some text\n");
+      await expect(transcribe(text, config, { audioTrack: track })).rejects.toThrow(`${text} is not a video or audio file`);
+    });
+
+    it("says when the path is a folder", async () => {
+      const folder = tempDir();
+      await expect(transcribe(folder, config, { audioTrack: track })).rejects.toThrow(`${folder} is a folder`);
+    });
+  });
 });
