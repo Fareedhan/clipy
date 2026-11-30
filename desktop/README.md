@@ -136,23 +136,65 @@ video plays and the spoken audio is present.
 
 ## Test it
 
+What runs where, as `.github/workflows/ci.yml` runs it. Run everything from
+`desktop/` after the build setup above for your OS.
+
+**Every OS** (no native dependencies):
+
 ```bash
 pnpm exec tsc --noEmit
 pnpm test
-node --test scripts/desktop-packaging.test.mjs scripts/speech-permissions.test.mjs
-bash scripts/test-rust.sh --locked --lib   # macOS: finds the FFmpeg framework for you
-node --test scripts/arec-validator.test.mjs  # macOS, uses the staged desktop build
+node --test scripts/*.test.mjs   # tests that need macOS skip themselves elsewhere
 ```
 
-The Bash Rust helper is macOS-only. The Windows Rust-test environment and
-platform test matrix are tracked separately; `pnpm tauri:dev` and
-`pnpm tauri:build` in the build steps compile the Windows Rust application for
-this guide.
+**The three standalone crates**, exactly as CI runs them on macOS and
+Windows. They are pure Rust; `clipy-local-stt` is tested without its default
+features, which build the sherpa-onnx engine:
 
-`src-tauri/crates/clipy-local-moments` (moment selection),
-`src-tauri/crates/clipy-local-stt` (transcription) and
-`src-tauri/crates/clipy-local-edition` are separate crates with their own
-`cargo test`.
+```bash
+(cd src-tauri/crates/clipy-local-edition && cargo test --locked)
+(cd src-tauri/crates/clipy-local-moments && cargo test --locked)
+(cd src-tauri/crates/clipy-local-stt && cargo test --locked --no-default-features)
+```
+
+**macOS only.** `scripts/test-rust.sh` finds (and if needed downloads) the
+FFmpeg framework and runs the app's Rust tests; the AREC check uses the
+staged desktop build:
+
+```bash
+bash scripts/test-rust.sh --locked --lib
+node --test scripts/arec-validator.test.mjs
+```
+
+**Windows.** In PowerShell, with `FFMPEG_DIR` set as in the build steps.
+Build the window, stage the FFmpeg DLLs, the segmentation runtime and
+sherpa-onnx, then run the app's Rust tests with the staged DLLs on `PATH`:
+
+```powershell
+pnpm run build
+node scripts/stage-ffmpeg-dlls.mjs
+node scripts/stage-segmentation-assets.mjs
+$line = node scripts/stage-sherpa-onnx.mjs | Where-Object { $_ -like 'SHERPA_ONNX_ARCHIVE_DIR=*' }
+$env:SHERPA_ONNX_ARCHIVE_DIR = $line.Split('=', 2)[1]
+cd src-tauri
+$env:PATH = "$PWD\ffmpeg-bin;$PWD\sherpa-bin;$env:PATH"
+cargo test --locked --lib --bins
+```
+
+Use PowerShell for `stage-sherpa-onnx.mjs`: in Git Bash the first `tar` on
+`PATH` is GNU tar, which cannot unpack the archive from a `C:\` path.
+`scripts/test-rust.sh` is for macOS and stops with a pointer here elsewhere.
+
+**Linux.** Clipy Local does not record on Linux, so CI only compiles it and
+checks the one Linux capture response, after the Linux setup above:
+
+```bash
+(cd src-tauri && cargo check --locked)
+(cd src-tauri && cargo test --locked --lib commands::linux_capture_reports_unsupported_in_the_picker_and_preflight -- --exact)
+```
+
+For the three crates CI also runs `cargo fmt --check` and
+`cargo clippy --locked --all-targets -- -D warnings` on Linux.
 
 ## Drive it from an agent
 
