@@ -178,15 +178,41 @@ export function startPointerSampler(platform: Platform, opts: SamplerOptions = {
       return;
     }
     const c = child as ChildProcess;
-    c.on("error", (err) => {
-      errorLine ??= err.message;
-      resolve();
-    });
-    c.on("exit", () => resolve());
-    c.stderr?.on("data", (chunk: Buffer) => {
+    let exitTimer: ReturnType<typeof setTimeout> | undefined;
+    let lines: ReturnType<typeof createInterface> | undefined;
+    let settled = false;
+    const onStderrData = (chunk: Buffer) => {
       if (stderr.length < 4096) stderr += chunk.toString("utf8");
-    });
-    createInterface({ input: c.stdout! }).on("line", (line) => {
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (exitTimer) clearTimeout(exitTimer);
+      c.off("error", onError);
+      c.off("exit", onExit);
+      c.off("close", onClose);
+      c.stderr?.off("data", onStderrData);
+      lines?.close();
+      resolve();
+    };
+    const onError = (err: Error) => {
+      errorLine ??= err.message;
+      finish();
+    };
+    const onExit = () => {
+      exitTimer = setTimeout(() => {
+        c.stdout?.destroy();
+        c.stderr?.destroy();
+        finish();
+      }, 1000);
+    };
+    const onClose = () => finish();
+    c.once("error", onError);
+    c.once("exit", onExit);
+    c.once("close", onClose);
+    c.stderr?.on("data", onStderrData);
+    lines = createInterface({ input: c.stdout! });
+    lines.on("line", (line) => {
       markReady();
       const sample = parseSampleLine(line);
       if (sample) samples.push(sample);

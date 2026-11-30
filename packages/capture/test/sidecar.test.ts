@@ -1,9 +1,80 @@
-import { describe, expect, it } from "vitest";
-import { parseSampleLine, samplesToEvents, type PointerSample } from "../src/sidecar.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { tmpdir } from "node:os";
+import type { ChildProcess } from "node:child_process";
+import { describe, expect, it, vi } from "vitest";
+import { parseSampleLine, samplesToEvents, startPointerSampler, type PointerSample } from "../src/sidecar.js";
 import { encodePowerShell, LINUX_POINTER_SCRIPT, MAC_POINTER_SCRIPT, windowsPointerScript } from "../src/scripts.js";
+
+const helper = vi.hoisted(() => ({
+  initialLines: [] as string[],
+  trailingLines: [] as string[],
+  keepOpen: false,
+}));
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+  return {
+    ...actual,
+    spawn: vi.fn(() => {
+      const child = new EventEmitter() as EventEmitter & {
+        stdout: InstanceType<typeof PassThrough>;
+        stderr: InstanceType<typeof PassThrough>;
+        exitCode: number | null;
+        signalCode: NodeJS.Signals | null;
+        kill: () => boolean;
+      };
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.exitCode = null;
+      child.signalCode = null;
+      child.kill = () => {
+        child.exitCode = 0;
+        child.emit("exit", 0, null);
+        return true;
+      };
+
+      let closedStreams = 0;
+      const onStreamClose = () => {
+        closedStreams++;
+        if (closedStreams === 2) child.emit("close", child.exitCode, child.signalCode);
+      };
+      child.stdout.once("close", onStreamClose);
+      child.stderr.once("close", onStreamClose);
+
+      setTimeout(() => {
+        for (const line of helper.initialLines) child.stdout.write(`${line}\n`);
+        child.exitCode = 0;
+        child.emit("exit", 0, null);
+        if (!helper.keepOpen) {
+          setTimeout(() => {
+            for (const line of helper.trailingLines) child.stdout.write(`${line}\n`);
+            child.stdout.end();
+            child.stderr.end();
+          }, 30);
+        }
+      }, 0);
+
+      return child as ChildProcess;
+    }),
+  };
+});
 
 const T0 = 1_700_000_000_000;
 const s = (dt: number, x: number, y: number, buttons = 0): PointerSample => ({ t: T0 + dt, x, y, buttons });
+
+async function withFakePython(run: (env: NodeJS.ProcessEnv) => Promise<void>): Promise<void> {
+  const directory = mkdtempSync(join(tmpdir(), "clipy-pointer-helper-"));
+  writeFileSync(join(directory, "python3"), "");
+  const env = { ...process.env, PATH: [directory, process.env.PATH ?? ""].join(delimiter) };
+  try {
+    await run(env);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
 
 describe("parseSampleLine", () => {
   it("reads a sample line and ignores everything else", () => {
@@ -176,5 +247,66 @@ describe("helper scripts", () => {
       expect(script).toMatch(/["']P /);
       expect(script).toMatch(/["']S /);
     }
+  });
+});
+
+describe("pointer sampler process lifecycle", () => {
+  const screenLine = 'S [{"name":"DISPLAY1","x":0,"y":0,"width":1920,"height":1080,"primary":true}]';
+
+  it("reads trailing samples and screens before stop resolves", async () => {
+    helper.initialLines = [];
+    helper.trailingLines = [screenLine, `P ${T0} 10 10 0`, `P ${T0 + 50} 20 20 1`, `P ${T0 + 100} 20 20 0`];
+    helper.keepOpen = false;
+    await withFakePython(async (env) => {
+      const sampler = startPointerSampler("linux", { env });
+      await sampler.ready;
+      expect(sampler.screens()).toEqual([{ name: "DISPLAY1", x: 0, y: 0, width: 1920, height: 1080, primary: true }]);
+
+      const result = await sampler.stop();
+      expect(result.samples).toEqual([s(0, 10, 10), s(50, 20, 20, 1), s(100, 20, 20)]);
+      expect(result.warnings).toEqual([]);
+    });
+  });
+
+  it("waits for a trailing helper error and screens line before ready", async () => {
+    helper.initialLines = [];
+    helper.trailingLines = [screenLine, "E cannot open X display :9"];
+    helper.keepOpen = false;
+    await withFakePython(async (env) => {
+      const sampler = startPointerSampler("linux", { env });
+      await sampler.ready;
+      expect(sampler.screens()).toEqual([{ name: "DISPLAY1", x: 0, y: 0, width: 1920, height: 1080, primary: true }]);
+      expect(await sampler.stop()).toEqual({
+        samples: [],
+        warnings: ["no pointer positions were recorded (cannot open X display :9)"],
+      });
+    });
+  });
+
+  it("bounds stop when a grandchild keeps stdout open", async () => {
+    helper.initialLines = [`P ${T0} 10 10 0`];
+    helper.trailingLines = [];
+    helper.keepOpen = true;
+    await withFakePython(async (env) => {
+      const sampler = startPointerSampler("linux", { env });
+      await sampler.ready;
+
+      const stopStartedAt = Date.now();
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const result = await Promise.race([
+          sampler.stop(),
+          new Promise<never>((_, reject) => {
+            deadline = setTimeout(() => reject(new Error("stop did not resolve after stdout was closed")), 2500);
+          }),
+        ]);
+        expect(result.samples).toEqual([s(0, 10, 10)]);
+        const elapsed = Date.now() - stopStartedAt;
+        expect(elapsed).toBeGreaterThanOrEqual(850);
+        expect(elapsed).toBeLessThan(2000);
+      } finally {
+        if (deadline) clearTimeout(deadline);
+      }
+    });
   });
 });
