@@ -3863,7 +3863,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uses AVFoundation and an explicitly supplied safe MP4, without speech or network"]
+    #[ignore = "uses an explicitly supplied safe MP4, without speech or network"]
     fn native_frames_to_arec() {
         let video =
             PathBuf::from(std::env::var("CLIPY_LOCAL_TEST_VIDEO").expect("safe fixture required"));
@@ -3959,6 +3959,8 @@ mod tests {
         );
     }
 
+    // AVAssetImageGenerator rejects a request past EOF; Windows returns the last frame.
+    #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "uses AVFoundation and an explicitly supplied safe MP4"]
     fn native_frames_partial_batch_keeps_successes() {
@@ -4050,6 +4052,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "uses Apple on-device speech and a supplied safe local MP4"]
     fn native_media_to_arec() {
