@@ -26,8 +26,11 @@ const RETENTION_DAYS = 14;
 
 type LocalT = ReturnType<typeof useTranslations<"desktop.local">>;
 
-const formatBytes = (bytes: number) =>
-  bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+export function formatBytes(t: LocalT, bytes: number): string {
+  if (bytes >= 1e9) return t("size.gb", { size: (bytes / 1e9).toFixed(1) });
+  if (bytes >= 1e6) return t("size.mb", { size: Math.round(bytes / 1e6) });
+  return t("size.kb", { size: Math.max(1, Math.round(bytes / 1e3)) });
+}
 
 // Days rather than a date: the question a viewer has is "how long have I got",
 // and a recording made minutes ago should not read as clearing "on the 28th".
@@ -189,7 +192,7 @@ export default function LocalModePanel({ signedIn, listAll = false }: { signedIn
         ) : (
           <div className="flex items-center justify-between gap-2">
             <p className="min-w-0 truncate font-semibold text-ink-text" role={hasHeading ? undefined : "status"} title={titleText}>{titleText}</p>
-            <p className="shrink-0 text-ink-secondary">{formatBytes(row.bytes)}</p>
+            <p className="shrink-0 text-ink-secondary">{formatBytes(t, row.bytes)}</p>
           </div>
         )}
         {(hasHeading || isRenaming || expiry) && (
@@ -224,7 +227,7 @@ export default function LocalModePanel({ signedIn, listAll = false }: { signedIn
       {!LOCAL_EDITION && !signedIn && <button type="button" onClick={() => void signIn()} disabled={busy}
         className="text-flash-600 disabled:opacity-40">{busy ? t("openingSignIn") : t("signInToRecord")}</button>}
       {error && <p role="alert" className="text-flash-600">{error}</p>}
-      {recordings.length > 0 && <p className="text-ink-secondary">{t("totalOnDevice", { size: formatBytes(total), device: deviceName, days: RETENTION_DAYS })}</p>}
+      {recordings.length > 0 && <p className="text-ink-secondary">{t("totalOnDevice", { size: formatBytes(t, total), device: deviceName, days: RETENTION_DAYS })}</p>}
       {/* Windows has no on-device speech engine: say where the audio goes. */}
       {!LOCAL_EDITION && isWindows && <p className="text-ink-secondary">{t("windowsAudio")}</p>}
       {listAll && recordings.map(recordingCard)}
