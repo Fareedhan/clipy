@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -462,6 +462,24 @@ describe("saveConfig", () => {
     const error = errorOf(() => saveConfig({ model: { preset: "nope" as ModelPreset } }, env));
     expect(error.message).toMatch(/"model.preset"/);
     expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it.skipIf(process.platform !== "win32")("names the file when something else is where its folder goes", () => {
+    // Elsewhere, reading the config already fails with ENOTDIR.
+    const blocker = join(dir, "blocker");
+    writeFileSync(blocker, "");
+    const path = join(blocker, "config.json");
+    const error = errorOf(() => saveConfig({ model: null }, { CLIPY_LOCAL_CONFIG: path }));
+    expect(error.message).toBe(`Cannot write the config file ${path} (EEXIST).`);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("names the file when its folder cannot be created", () => {
+    const readOnly = join(dir, "read-only");
+    mkdirSync(readOnly);
+    chmodSync(readOnly, 0o500);
+    const path = join(readOnly, "clipy-local", "config.json");
+    const error = errorOf(() => saveConfig({ model: null }, { CLIPY_LOCAL_CONFIG: path }));
+    expect(error.message).toBe(`Cannot write the config file ${path} (EACCES).`);
   });
 });
 
