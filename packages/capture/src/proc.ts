@@ -20,22 +20,40 @@ export type Runner = (cmd: string, args: string[], env?: NodeJS.ProcessEnv) => P
 
 export const realRunner: Runner = (cmd, args, env = process.env) =>
   new Promise((resolve) => {
-    execFile(
-      cmd,
-      args,
-      { env, encoding: "utf8", timeout: 15_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
-      (error, stdout, stderr) => {
-        const code = error ? (error as NodeJS.ErrnoException & { code?: unknown }).code : 0;
-        // A non-zero exit still has output worth parsing (ffmpeg -list_devices
-        // always exits 1); only a spawn failure means the command is missing.
-        const status = typeof code === "number" ? code : error ? (typeof code === "string" ? null : 1) : 0;
-        resolve({ status, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-      },
-    );
+    try {
+      execFile(
+        cmd,
+        args,
+        { env, encoding: "utf8", timeout: 15_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+        (error, stdout, stderr) => {
+          const code = error ? (error as NodeJS.ErrnoException & { code?: unknown }).code : 0;
+          // A non-zero exit still has output worth parsing (ffmpeg -list_devices
+          // always exits 1); only a spawn failure means the command is missing.
+          const status = typeof code === "number" ? code : error ? (typeof code === "string" ? null : 1) : 0;
+          resolve({ status, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+        },
+      );
+    } catch {
+      // Node throws instead of calling back for a .cmd or .bat (EINVAL).
+      resolve({ status: null, stdout: "", stderr: "" });
+    }
   });
 
-/** Look a program up on PATH (and PATHEXT on Windows) without spawning it. */
-export function findExecutable(name: string, platform: Platform = currentPlatform(), env: NodeJS.ProcessEnv = process.env): string | null {
+// Node will not spawn these without a shell.
+function isBatchFile(path: string): boolean {
+  return /\.(?:cmd|bat)$/i.test(path);
+}
+
+/**
+ * Look a program up on PATH (and PATHEXT on Windows) without spawning it.
+ * `skipBatchFiles` ignores .cmd and .bat files on PATH.
+ */
+export function findExecutable(
+  name: string,
+  platform: Platform = currentPlatform(),
+  env: NodeJS.ProcessEnv = process.env,
+  skipBatchFiles = false,
+): string | null {
   if (name.includes("/") || (platform === "win32" && name.includes("\\"))) return isExecutable(name, platform) ? name : null;
   const path = env.PATH ?? env.Path ?? "";
   const sep = platform === "win32" ? ";" : delimiter;
@@ -44,6 +62,7 @@ export function findExecutable(name: string, platform: Platform = currentPlatfor
     if (!dir) continue;
     for (const ext of exts) {
       const candidate = join(dir, name + (platform === "win32" && !name.toLowerCase().endsWith(ext.toLowerCase()) ? ext : ""));
+      if (skipBatchFiles && platform === "win32" && isBatchFile(candidate)) continue;
       if (isExecutable(candidate, platform)) return candidate;
     }
   }
@@ -62,19 +81,19 @@ function isExecutable(path: string, platform: Platform): boolean {
 
 /** ffmpeg, honouring CLIPY_FFMPEG. */
 export function ffmpegPath(platform: Platform = currentPlatform(), env: NodeJS.ProcessEnv = process.env): string | null {
-  if (env.CLIPY_FFMPEG) return findExecutable(env.CLIPY_FFMPEG, platform, env);
-  return findExecutable("ffmpeg", platform, env);
+  if (env.CLIPY_FFMPEG) return findExecutable(env.CLIPY_FFMPEG, platform, env, true);
+  return findExecutable("ffmpeg", platform, env, true);
 }
 
 /** ffprobe, honouring CLIPY_FFPROBE, else next to ffmpeg, else on PATH. */
 export function ffprobePath(platform: Platform = currentPlatform(), env: NodeJS.ProcessEnv = process.env): string | null {
-  if (env.CLIPY_FFPROBE) return findExecutable(env.CLIPY_FFPROBE, platform, env);
+  if (env.CLIPY_FFPROBE) return findExecutable(env.CLIPY_FFPROBE, platform, env, true);
   const ffmpeg = ffmpegPath(platform, env);
   if (ffmpeg) {
     const sibling = ffmpeg.replace(/ffmpeg(\.exe)?$/i, (_m, ext: string | undefined) => `ffprobe${ext ?? ""}`);
     if (sibling !== ffmpeg && findExecutable(sibling, platform, env)) return sibling;
   }
-  return findExecutable("ffprobe", platform, env);
+  return findExecutable("ffprobe", platform, env, true);
 }
 
 export function sleep(ms: number): Promise<void> {
