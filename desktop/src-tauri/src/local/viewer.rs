@@ -3,6 +3,7 @@
 //! panel, from a `clipy://local/<id>` link, or by opening the `.arec` file.
 
 use anyhow::{bail, Context, Result};
+use clipy_local_edition::transcript::NO_SPEECH_GAP;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ pub struct LocalRecordingDto {
     stage: String,
     message: String,
     segments: Vec<TranscriptSegmentDto>,
+    transcript_gaps: Vec<String>,
     frames: Vec<FrameDto>,
     click_count: usize,
 }
@@ -50,6 +52,10 @@ fn read_json(path: &Path) -> Value {
 
 pub fn read<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<LocalRecordingDto> {
     let dir = super::directory(app, id)?;
+    read_directory(dir, id)
+}
+
+fn read_directory(dir: PathBuf, id: &str) -> Result<LocalRecordingDto> {
     let status = read_json(&dir.join("status.json"));
     if status.is_null() {
         bail!("Recording not found on this Mac");
@@ -66,6 +72,15 @@ pub fn read<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<LocalRecordingDt
             end_ms: s["endMs"].as_u64().unwrap_or(0),
             text: s["text"].as_str().unwrap_or("").to_string(),
         })
+        .collect();
+    let transcript_gaps = transcript["gaps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        // Keep the localized empty state when the recognizer found no speech.
+        .filter(|gap| !gap.trim().is_empty() && *gap != NO_SPEECH_GAP)
+        .map(|gap| gap.replace(super::LEGACY_NO_SPEECH_GAP, super::NO_SPEECH_GAP))
         .collect();
     let frames = read_json(&dir.join("frames.json"))
         .as_array()
@@ -95,6 +110,7 @@ pub fn read<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<LocalRecordingDt
         stage: status["stage"].as_str().unwrap_or("").to_string(),
         message: status["message"].as_str().unwrap_or("").to_string(),
         segments,
+        transcript_gaps,
         frames,
         click_count,
     })
@@ -190,5 +206,35 @@ pub fn reveal_local_recording_file(path: PathBuf) -> Result<(), String> {
     {
         let _ = path;
         Err("Local mode is available on macOS and Windows only".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clipy_local_edition::transcript::NOT_SET_UP_GAP;
+    use serde_json::json;
+
+    #[test]
+    fn empty_transcript_reasons_reach_the_viewer() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("status.json"), r#"{"stage":"ready"}"#).unwrap();
+
+        for (transcript, expected) in [
+            (
+                json!({"segments": [], "gaps": [NOT_SET_UP_GAP]}),
+                json!([NOT_SET_UP_GAP]),
+            ),
+            (json!({"segments": [], "gaps": [NO_SPEECH_GAP]}), json!([])),
+            (json!({"segments": []}), json!([])),
+            (
+                json!({"gaps": ["1000 ms: Apple detected no speech in this audio range; audio retained locally."]}),
+                json!(["1000 ms: Apple detected no speech in this audio range; the recorded audio is unchanged."]),
+            ),
+        ] {
+            std::fs::write(dir.path().join("transcript.json"), transcript.to_string()).unwrap();
+            let recording = read_directory(dir.path().to_owned(), "example").unwrap();
+            assert_eq!(json!(recording)["transcriptGaps"], expected);
+        }
     }
 }
