@@ -81,15 +81,17 @@ function isExecutable(path: string, platform: Platform): boolean {
   }
 }
 
-/** ffmpeg, honouring CLIPY_FFMPEG. */
+/** ffmpeg, honouring CLIPY_FFMPEG (blank counts as unset). */
 export function ffmpegPath(platform: Platform = currentPlatform(), env: NodeJS.ProcessEnv = process.env): string | null {
-  if (env.CLIPY_FFMPEG) return findExecutable(env.CLIPY_FFMPEG, platform, env);
+  const custom = env.CLIPY_FFMPEG?.trim();
+  if (custom) return findExecutable(custom, platform, env);
   return findExecutable("ffmpeg", platform, env);
 }
 
-/** ffprobe, honouring CLIPY_FFPROBE, else next to ffmpeg, else on PATH. */
+/** ffprobe, honouring CLIPY_FFPROBE (blank counts as unset), else next to ffmpeg, else on PATH. */
 export function ffprobePath(platform: Platform = currentPlatform(), env: NodeJS.ProcessEnv = process.env): string | null {
-  if (env.CLIPY_FFPROBE) return findExecutable(env.CLIPY_FFPROBE, platform, env);
+  const custom = env.CLIPY_FFPROBE?.trim();
+  if (custom) return findExecutable(custom, platform, env);
   const ffmpeg = ffmpegPath(platform, env);
   if (ffmpeg) {
     const sibling = ffmpeg.replace(/ffmpeg(\.exe)?$/i, (_m, ext: string | undefined) => `ffprobe${ext ?? ""}`);

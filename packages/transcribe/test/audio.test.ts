@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, readFileSync, readdirSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { countAudioTracks, detectSilences, extractAudio, measureMeanVolume, probeMedia, readWavInfo, readWavSlice } from "../src/audio.js";
+import { countAudioTracks, detectSilences, extractAudio, ffmpegPath, measureMeanVolume, probeMedia, readWavInfo, readWavSlice } from "../src/audio.js";
 import { transcribe } from "../src/index.js";
 import type { AudioTrack } from "../src/types.js";
 import { fakeServer, ffmpeg, hasFfmpeg, json, tempDir } from "./helpers.js";
@@ -53,6 +53,13 @@ describe("extractAudio", () => {
   it("says clearly when ffmpeg is missing", async () => {
     process.env.CLIPY_FFMPEG = "/nonexistent/ffmpeg";
     await expect(extractAudio(video, join(dir, "x.wav"))).rejects.toThrow(/ffmpeg was not found/);
+  });
+
+  it("treats a blank CLIPY_FFMPEG as unset and ignores spaces around a path", () => {
+    process.env.CLIPY_FFMPEG = " \n";
+    expect(ffmpegPath()).toBe("ffmpeg");
+    process.env.CLIPY_FFMPEG = " /opt/ffmpeg/bin/ffmpeg\n";
+    expect(ffmpegPath()).toBe("/opt/ffmpeg/bin/ffmpeg");
   });
 
   it.runIf(hasFfmpeg)("says clearly when the file has no audio", async () => {

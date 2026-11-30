@@ -137,6 +137,14 @@ describe("ffmpegPath", () => {
     expect(ffmpegPath("linux", { PATH: onPath, CLIPY_FFMPEG: "/nope/ffmpeg" })).toBeNull();
   });
 
+  it("treats a blank CLIPY_FFMPEG as unset and ignores spaces around a path", () => {
+    const onPath = tempDir();
+    const ffmpeg = stub(onPath, "ffmpeg");
+    for (const blank of ["", " ", "\n"]) expect(ffmpegPath("linux", { PATH: onPath, CLIPY_FFMPEG: blank })).toBe(ffmpeg);
+    const chosen = stub(tempDir(), "mine-ffmpeg");
+    expect(ffmpegPath("linux", { PATH: onPath, CLIPY_FFMPEG: ` ${chosen}\n` })).toBe(chosen);
+  });
+
   it("falls back to ffmpeg on PATH", () => {
     const dir = tempDir();
     const ffmpeg = stub(dir, "ffmpeg");
@@ -153,6 +161,14 @@ describe("ffprobePath", () => {
     const chosen = stub(tempDir(), "mine-ffprobe");
     expect(ffprobePath("linux", { PATH: onPath, CLIPY_FFPROBE: chosen })).toBe(chosen);
     expect(ffprobePath("linux", { PATH: onPath, CLIPY_FFPROBE: "/nope/ffprobe" })).toBeNull();
+  });
+
+  it("treats a blank CLIPY_FFPROBE as unset and ignores spaces around a path", () => {
+    const onPath = tempDir();
+    const ffprobe = stub(onPath, "ffprobe");
+    expect(ffprobePath("linux", { PATH: onPath, CLIPY_FFPROBE: " " })).toBe(ffprobe);
+    const chosen = stub(tempDir(), "mine-ffprobe");
+    expect(ffprobePath("linux", { PATH: onPath, CLIPY_FFPROBE: ` ${chosen}\n` })).toBe(chosen);
   });
 
   it("uses the ffprobe next to the ffmpeg it found, before the one on PATH", () => {
