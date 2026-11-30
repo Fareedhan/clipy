@@ -1163,7 +1163,58 @@ describe("gemini", () => {
     const fenced = await transcribeGemini(await audioInput(2), { apiKey: KEY, baseUrl: server.url });
     expect(fenced.segments).toEqual([{ startMs: 0, endMs: 2000, text: "Fenced ```code``` reply" }]);
   });
+  it("ignores Gemini thought parts when extracting transcript JSON", async () => {
+      const replies = [
+        {
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: "Let me listen carefully before writing JSON.", thought: true },
+                  { text: JSON.stringify({ language: "en", segments: [{ start: 0, end: 2, text: "Hello there." }] }) },
+                ],
+              },
+            },
+          ],
+        },
+        {
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: "Internal reasoning.", thought: true },
+                  { text: JSON.stringify({ language: "en", segments: [{ start: 0, end: 2, text: "Second check." }] }), thought: false },
+                ],
+              },
+            },
+          ],
+        },
+        {
+          candidates: [
+            {
+              content: {
+                parts: [{ text: SECRET_TEXT, thought: true }],
+              },
+            },
+          ],
+        },
+      ];
+      let i = 0;
+      server = await fakeServer((_req, res) => json(res, replies[i++]));
 
+      const first = await transcribeGemini(await audioInput(2), { apiKey: KEY, baseUrl: server.url });
+      expect(first.language).toBe("en");
+      expect(first.segments).toEqual([{ startMs: 0, endMs: 2000, text: "Hello there." }]);
+
+      const second = await transcribeGemini(await audioInput(2), { apiKey: KEY, baseUrl: server.url });
+      expect(second.segments).toEqual([{ startMs: 0, endMs: 2000, text: "Second check." }]);
+
+      const err = await transcribeGemini(await audioInput(2), { apiKey: KEY, baseUrl: server.url }).catch((e: Error) => e);
+      expect(err).toBeInstanceOf(ProviderError);
+      expect((err as Error).message).toMatch(/gemini.*had no transcript/);
+      expect((err as Error).message).not.toContain(SECRET_TEXT);
+    });
+    
   it("reports HTTP errors safely", async () => {
     server = await fakeServer((_req, res) => json(res, { error: { message: SECRET_TEXT } }, 400));
     await expectSafeError(transcribeGemini(await audioInput(1), { apiKey: KEY, baseUrl: server.url }), "gemini", 400);
