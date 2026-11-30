@@ -879,3 +879,141 @@ fn key_bursts(events: &[&InteractionEvent]) -> Vec<Json> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // macOS virtual key codes.
+    const CONTROL: f64 = 59.0;
+    const C: f64 = 8.0;
+
+    fn key(kind: &str, time_ms: f64, key_code: f64) -> InteractionEvent {
+        InteractionEvent {
+            kind: kind.into(),
+            time_ms,
+            key_code: Some(key_code),
+            ..Default::default()
+        }
+    }
+
+    fn annotation(time_ms: f64, active: bool) -> InteractionEvent {
+        InteractionEvent {
+            kind: "annotation".into(),
+            time_ms,
+            active: Some(active),
+            ..Default::default()
+        }
+    }
+
+    fn pointer(kind: &str, time_ms: f64, x: f64, y: f64) -> InteractionEvent {
+        InteractionEvent {
+            kind: kind.into(),
+            time_ms,
+            x: Some(x),
+            y: Some(y),
+            button: Some(1.0),
+            ..Default::default()
+        }
+    }
+
+    fn span(start_ms: f64, end_ms: f64) -> Span {
+        Span { start_ms, end_ms }
+    }
+
+    fn point(t_ms: f64, x: f64, y: f64) -> Point {
+        Point { t_ms, x, y }
+    }
+
+    fn flares(events: &[InteractionEvent]) -> Vec<Span> {
+        detect_flare_spans(&events.iter().collect::<Vec<_>>(), KeycodeDialect::Mac)
+    }
+
+    // detect_flare_spans
+
+    #[test]
+    fn control_held_past_the_grace_is_a_flare_starting_after_it() {
+        let events = [
+            key("key_down", 1_000.0, CONTROL),
+            key("key_up", 1_500.0, CONTROL),
+        ];
+        assert_eq!(flares(&events), [span(1_120.0, 1_500.0)]);
+    }
+
+    #[test]
+    fn control_released_inside_the_grace_is_not_a_flare() {
+        let events = [
+            key("key_down", 1_000.0, CONTROL),
+            key("key_up", 1_100.0, CONTROL),
+        ];
+        assert_eq!(flares(&events), []);
+    }
+
+    #[test]
+    fn control_with_a_letter_is_a_shortcut_not_a_flare() {
+        let events = [
+            key("key_down", 1_000.0, CONTROL),
+            key("key_down", 1_200.0, C),
+            key("key_up", 1_300.0, C),
+            key("key_up", 1_500.0, CONTROL),
+        ];
+        assert_eq!(flares(&events), []);
+    }
+
+    // detect_annotation_spans
+
+    #[test]
+    fn annotation_left_open_ends_with_the_recording() {
+        let events = [annotation(2_000.0, true)];
+        let spans = detect_annotation_spans(&events.iter().collect::<Vec<_>>(), 5_000.0);
+        assert_eq!(spans, [span(2_000.0, 5_000.0)]);
+    }
+
+    // detect_pen_strokes
+
+    #[test]
+    fn primary_button_drag_in_a_pen_session_is_a_stroke() {
+        let events = [
+            pointer("down", 2_000.0, 10.0, 10.0),
+            pointer("move", 2_100.0, 20.0, 20.0),
+            pointer("up", 2_200.0, 30.0, 30.0),
+        ];
+        let strokes = detect_pen_strokes(
+            &events.iter().collect::<Vec<_>>(),
+            &[span(1_000.0, 5_000.0)],
+            &[],
+            |x, y, _| Some((x, y)),
+        );
+        assert_eq!(
+            strokes,
+            [PenStroke {
+                start_ms: 2_000.0,
+                end_ms: 2_200.0,
+                points: vec![(10.0, 10.0), (20.0, 20.0), (30.0, 30.0)],
+            }]
+        );
+    }
+
+    // cursor_position_at, cursor_position_before
+
+    #[test]
+    fn cursor_lookups_before_the_first_sample() {
+        let moves = [point(1_000.0, 1.0, 1.0), point(2_000.0, 2.0, 2.0)];
+        assert_eq!(cursor_position_at(&moves, 900.0, 200.0), Some((1.0, 1.0)));
+        assert_eq!(cursor_position_before(&moves, 900.0), None);
+    }
+
+    #[test]
+    fn cursor_lookups_between_two_samples() {
+        let moves = [point(1_000.0, 1.0, 1.0), point(2_000.0, 2.0, 2.0)];
+        assert_eq!(
+            cursor_position_at(&moves, 1_400.0, 1_000.0),
+            Some((1.0, 1.0))
+        );
+        assert_eq!(
+            cursor_position_at(&moves, 1_600.0, 1_000.0),
+            Some((2.0, 2.0))
+        );
+        assert_eq!(cursor_position_before(&moves, 1_600.0), Some((1.0, 1.0)));
+    }
+}
