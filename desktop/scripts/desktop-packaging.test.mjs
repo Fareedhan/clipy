@@ -230,7 +230,7 @@ function sherpaFixture(t) {
   const archives = path.join(root, "archives");
   mkdirSync(archives);
   // The real staging script; only host detection is substituted.
-  const run = (platform, archiveDir = archives) => spawnSync(process.execPath, [
+  const run = (platform, archiveDir = archives, extraEnv = {}) => spawnSync(process.execPath, [
     "--input-type=module", "-e",
     `import { syncBuiltinESMExports } from 'node:module';
      Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
@@ -240,7 +240,7 @@ function sherpaFixture(t) {
      catch (error) { console.error(error.message); process.exit(1); }`,
   ], {
     cwd: root,
-    env: { ...process.env, SHERPA_ONNX_ARCHIVE_DIR: archiveDir, CARGO_TARGET_DIR: "" },
+    env: { ...process.env, SHERPA_ONNX_ARCHIVE_DIR: archiveDir, CARGO_TARGET_DIR: "", ...extraEnv },
     encoding: "utf8",
   });
   return { root, archives, run };
@@ -284,4 +284,21 @@ test("sherpa-onnx staging verifies, scrubs the build cache and stages two DLLs",
   assert.deepEqual(readdirSync(path.join(root, "src-tauri/sherpa-bin")).sort(), staged.dlls);
   assert.equal(existsSync(path.join(cache, SHERPA_ARCHIVE)), false, "unverified cached archive removed");
   assert.equal(existsSync(path.join(cache, stem)), false, "copy unpacked from it removed");
+});
+
+// Git Bash and MSYS2 put GNU tar first on PATH; it reads `C:\...` as a
+// remote host and cannot unpack the archive. A decoy `tar.exe` that fails
+// stands in for it, so the staging must not depend on which `tar` is first.
+test("sherpa-onnx staging on Windows does not use the first tar on PATH", {
+  skip: process.platform !== "win32" || !realArchives || !existsSync(path.join(realArchives ?? "", SHERPA_ARCHIVE)),
+}, (t) => {
+  const { root, run } = sherpaFixture(t);
+  const decoy = path.join(root, "decoy-bin");
+  mkdirSync(decoy);
+  // where.exe exits with an error for tar's arguments, as GNU tar does here.
+  copyFileSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "where.exe"), path.join(decoy, "tar.exe"));
+  const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  const result = run("win32", realArchives, { [pathKey]: `${decoy}${path.delimiter}${process.env[pathKey] ?? ""}` });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(path.join(root, "src-tauri/sherpa-bin")).sort(), ["onnxruntime.dll", "sherpa-onnx-c-api.dll"]);
 });
