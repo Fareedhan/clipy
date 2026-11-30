@@ -1,5 +1,44 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
-import { ProviderError, joinUrl } from "../src/providers/http.js";
+import { ProviderError, joinUrl, request } from "../src/providers/http.js";
+
+/** A server that reads the whole upload, then answers with `status`. */
+async function answerWith(status: number): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = createServer(async (req, res) => {
+    for await (const _ of req);
+    res.statusCode = status;
+    res.end("{}");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise((r) => {
+        server.closeAllConnections();
+        server.close(() => r());
+      }),
+  };
+}
+
+describe("request with an upload", () => {
+  // Uploads are streamed for progress. Node 24.14's fetch turned a 401 to a
+  // streamed body into a network error unless credentials are omitted.
+  it.each([401, 403, 500])("reports HTTP %i as that status, not as unreachable", async (status) => {
+    const server = await answerWith(status);
+    try {
+      const err = await request("test-provider", server.url, { method: "POST", body: new Uint8Array(200 * 1024) }).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(ProviderError);
+      expect((err as ProviderError).status).toBe(status);
+    } finally {
+      await server.close();
+    }
+  });
+});
 
 describe("ProviderError", () => {
   it("uses the API-key message for HTTP 401", () => {

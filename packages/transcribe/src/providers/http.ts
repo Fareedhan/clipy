@@ -113,7 +113,12 @@ async function send(provider: string, url: string, init: RequestInit, signal: Ab
   let res: Response;
   try {
     const body = await bodyBytes(url, init);
-    let finalInit: RequestInit & { duplex?: "half" } = { ...init, redirect: "error", signal: combined };
+    // Keys travel in headers, never as cookies or URL credentials, so no
+    // credentials mode is needed. "omit" also matters: with credentials on,
+    // Node's fetch (undici 7.21+, Node 24.14) answers a 401 to a streamed
+    // upload with a network error, which would hide the "check the API key"
+    // message behind "could not be reached".
+    let finalInit: RequestInit & { duplex?: "half" } = { ...init, credentials: "omit", redirect: "error", signal: combined };
     if (body) {
       // Streamed in slices so a slow upload that is still moving is not cut
       // off; once it has all gone, the provider gets the longer answer wait.
