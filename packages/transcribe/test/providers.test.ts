@@ -763,6 +763,27 @@ describe("elevenlabs", () => {
     server = await fakeServer((_req, res) => json(res, { detail: SECRET_TEXT }, 422));
     await expectSafeError(transcribeElevenLabs(await audioInput(1), { apiKey: KEY, baseUrl: server.url }), "elevenlabs", 422);
   });
+
+  it("rejects empty HTTP 200 replies", async () => {
+    server = await fakeServer((_req, res) => json(res, {}));
+    await expectSafeError(transcribeElevenLabs(await audioInput(1), { apiKey: KEY, baseUrl: server.url }), "elevenlabs", 200);
+  });
+
+  it("rejects error payloads returned with HTTP 200 without leaking the body", async () => {
+    server = await fakeServer((_req, res) => json(res, { error: SECRET_TEXT }));
+    await expectSafeError(transcribeElevenLabs(await audioInput(1), { apiKey: KEY, baseUrl: server.url }), "elevenlabs", 200);
+  });
+
+  it("falls back to text when words is empty and keeps explicit empty transcripts valid", async () => {
+    server = await fakeServer((_req, res) => json(res, { text: "Hello world.", words: [] }));
+    const withText = await transcribeElevenLabs(await audioInput(4), { apiKey: KEY, baseUrl: server.url });
+    expect(withText.segments).toEqual([{ startMs: 0, endMs: 4000, text: "Hello world." }]);
+
+    await server.close();
+    server = await fakeServer((_req, res) => json(res, { text: "", words: [] }));
+    const silence = await transcribeElevenLabs(await audioInput(4), { apiKey: KEY, baseUrl: server.url });
+    expect(silence.segments).toEqual([]);
+  });
 });
 
 describe("gemini", () => {
