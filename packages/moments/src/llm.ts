@@ -198,22 +198,26 @@ export async function chatJSON<T = unknown>(opts: ChatOptions): Promise<{ parsed
     // The connection dropped mid-answer: fetch reports a bare TypeError, which the planner would not retry.
     throw new LLMError({ message: "Model provider answer was cut off", transient: true, upstreamStatus: res.status });
   }
-  type Completion = { choices?: Array<{ message?: { content?: string | null } }> } | null;
+  const unparseable = () => new LLMError({ message: MODEL_ERROR.unparseable, transient: true, upstreamStatus: res.status });
+  type Completion = { choices?: Array<{ message?: { content?: unknown } }> } | null;
   let body: Completion;
   try {
     body = JSON.parse(raw) as Completion;
   } catch {
-    body = null;
+    // An HTML gateway page, for example: an answer, just not a completion.
+    throw unparseable();
   }
   const text = body?.choices?.[0]?.message?.content;
   if (!text) {
     throw new LLMError({ message: MODEL_ERROR.noCompletion, transient: true, upstreamStatus: res.status });
   }
+  // Content parts or any other non-string are not the JSON text the planner asked for.
+  if (typeof text !== "string") throw unparseable();
   let parsed: T;
   try {
     parsed = JSON.parse(stripCodeFence(text)) as T;
   } catch {
-    throw new LLMError({ message: MODEL_ERROR.unparseable, transient: true, upstreamStatus: res.status });
+    throw unparseable();
   }
   scope.answers += 1;
   return { parsed, raw: { text } };

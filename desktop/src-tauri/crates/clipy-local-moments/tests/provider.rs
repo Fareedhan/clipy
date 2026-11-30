@@ -361,7 +361,21 @@ async fn retries_invalid_output_then_reports_it() {
     let error = plan_with_provider(&input(), &config(&server.base_url))
         .await
         .unwrap_err();
-    assert_eq!(error, PlannerError::EmptyCompletion { status: 200 });
+    assert_eq!(error, PlannerError::Unparseable { status: 200 });
+    assert_eq!(server.requests().len(), 3);
+
+    // Content parts are not the JSON text the planner asked for, even when they hold some.
+    let server = serve(|_| {
+        Reply::json(
+            200,
+            r#"{"choices":[{"message":{"content":["{\"moments\":[]}"]}}]}"#,
+        )
+    })
+    .await;
+    let error = plan_with_provider(&input(), &config(&server.base_url))
+        .await
+        .unwrap_err();
+    assert_eq!(error, PlannerError::Unparseable { status: 200 });
 }
 
 #[tokio::test]
