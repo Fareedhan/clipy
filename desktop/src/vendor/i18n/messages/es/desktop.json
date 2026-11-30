@@ -1138,6 +1138,7 @@
     "filterLabel": "Mostrar",
     "clearAll": "Borrar todo",
     "clearAllTitle": "Los favoritos se conservan",
+    "clearAllConfirm": "{count, plural, one {Borrar # elemento} other {Borrar # elementos}}",
     "hint": "Se abrió con {hotkey}. Algunas apps usan esa tecla para pegar como texto sin formato. Puedes cambiarla en Configuración de Clipy → Preferencias → Atajos.",
     "dismissHint": "Cerrar consejo",
     "headings": {

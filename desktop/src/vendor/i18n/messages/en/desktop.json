@@ -1336,6 +1336,7 @@
     "filterLabel": "Show",
     "clearAll": "Clear all",
     "clearAllTitle": "Favorites are kept",
+    "clearAllConfirm": "{count, plural, one {Delete # item} other {Delete # items}}",
     "hint": "Opened with {hotkey}. Some apps use that key to paste as plain text. You can change it in Clipy Settings → Preferences → Shortcuts.",
     "dismissHint": "Dismiss tip",
     "headings": {

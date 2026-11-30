@@ -1138,6 +1138,7 @@
     "filterLabel": "表示",
     "clearAll": "すべて消去",
     "clearAllTitle": "お気に入りは残ります",
+    "clearAllConfirm": "{count, plural, other {# 件を削除}}",
     "hint": "{hotkey} で開きました。このキーをプレーンテキストの貼り付けに使うアプリもあります。Clipy の設定 → 環境設定 → ショートカット で変更できます。",
     "dismissHint": "ヒントを閉じる",
     "headings": {

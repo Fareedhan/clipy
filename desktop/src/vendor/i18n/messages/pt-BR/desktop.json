@@ -1138,6 +1138,7 @@
     "filterLabel": "Mostrar",
     "clearAll": "Limpar tudo",
     "clearAllTitle": "Os favoritos são mantidos",
+    "clearAllConfirm": "{count, plural, one {Apagar # item} other {Apagar # itens}}",
     "hint": "Aberto com {hotkey}. Alguns apps usam essa tecla para colar como texto simples. Você pode mudá-la em Configurações do Clipy → Preferências → Atalhos.",
     "dismissHint": "Fechar dica",
     "headings": {
