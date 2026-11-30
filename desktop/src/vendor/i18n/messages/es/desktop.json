@@ -750,6 +750,7 @@
     "failed": "No se pudo iniciar la cámara web. Revisa Ajustes del Sistema > Privacidad > Cámara."
   },
   "areaSelect": {
+    "adjustHint": "Arrastra las esquinas para cambiar el tamaño o arrastra dentro para mover — Intro para confirmar, Esc para cancelar",
     "video": {
       "title": "Grabación de tamaño personalizado",
       "hint": "Graba exactamente el tamaño que dibujes. Esc cancela.",

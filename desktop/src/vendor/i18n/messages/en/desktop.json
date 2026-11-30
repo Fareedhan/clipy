@@ -918,6 +918,7 @@
     "failed": "Could not start webcam. Check System Settings > Privacy > Camera."
   },
   "areaSelect": {
+    "adjustHint": "Drag the corners to resize, drag inside to move — Enter to confirm, Esc to cancel",
     "video": {
       "title": "Custom size recording",
       "hint": "Records exactly the size you draw. Esc cancels.",
