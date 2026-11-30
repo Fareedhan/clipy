@@ -422,12 +422,13 @@ export function fuseMoments(input: FuseInput): FusedMoment[] {
     const clickBudget = budgetFor(MAX_STANDALONE_CLICKS);
     const standaloneClicks = clicks
         .filter((click) => !usedClicks.has(click.tMs))
-        .sort((a, b) => b.count - a.count || a.tMs - b.tMs)
-        .slice(0, clickBudget);
-    for (const click of standaloneClicks) {
+        .flatMap((click) => {
         const norm = normalizeAt(click.x, click.y, click.tMs);
-        if (!norm)
-            continue;
+        return norm ? [{ click, norm }] : [];
+    })
+        .sort((a, b) => b.click.count - a.click.count || a.click.tMs - b.click.tMs)
+        .slice(0, clickBudget);
+    for (const { click, norm } of standaloneClicks) {
         const countText = click.count >= 2 ? ` ${click.count} times` : '';
         const target = clickTargetPhrase(click.label, click.selector, MAX_CAPTION_CHARS - 'Clicks '.length - countText.length) ?? 'here';
         const saying = sayingSuffix(narrationAround(segments, click.tMs));

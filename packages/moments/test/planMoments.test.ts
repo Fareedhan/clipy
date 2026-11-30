@@ -42,6 +42,37 @@ function v2(plan: Awaited<ReturnType<typeof planMoments>>["plan"]) {
   return plan.moments;
 }
 
+describe("standalone click selection", () => {
+  const down = (time_ms: number, x: number, y: number) => ({ kind: "down" as const, time_ms, x, y, button: 1 });
+  async function planClicks(capture: LocalMomentInput["capture"], interactions: LocalMomentInput["interactions"]) {
+    const { plan } = await planMoments({
+      schemaVersion: 2, durationMs: 21_000, transcript: [], clickElements: [],
+      interactionSelection: "bounded sample; full stream retained locally", capture, interactions,
+    });
+    return v2(plan).filter((moment) => moment.source === "click");
+  }
+
+  it("keeps the visible frame after eight off-window clicks", async () => {
+    const capture = { x: 0, y: 0, width: 200, height: 200 };
+    const visible = down(18_000, 40, 40);
+    const outside = Array.from({ length: 8 }, (_, i) => down((i + 1) * 2000, 800, 40));
+    const control = await planClicks(capture, [visible]);
+    expect(control).toMatchObject([{ frame_at_ms: 18_000, x: 0.2, y: 0.2 }]);
+    expect(await planClicks(capture, [...outside, visible])).toEqual(control);
+  });
+
+  it("fills the eight slots by count then time using only in-window clusters", async () => {
+    const capture = { x: 100, y: 50, width: 200, height: 200 };
+    const outsideTriple = [2000, 2100, 2200].map((t) => down(t, 301, 250));
+    const singles = Array.from({ length: 8 }, (_, i) => down(4000 + i * 2000, 100, 50));
+    const visibleDouble = [20_000, 20_100].map((t) => down(t, 300, 250));
+    const clicks = await planClicks(capture, [...outsideTriple, ...singles, ...visibleDouble]);
+    expect(clicks.map((m) => m.frame_at_ms)).toEqual([4000, 6000, 8000, 10_000, 12_000, 14_000, 16_000, 20_000]);
+    expect(clicks[0]).toMatchObject({ x: 0, y: 0 });
+    expect(clicks.at(-1)).toMatchObject({ x: 1, y: 1 });
+  });
+});
+
 const servers: Server[] = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.close();

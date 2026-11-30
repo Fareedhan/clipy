@@ -460,16 +460,14 @@ pub(crate) fn fuse(input: &FuseInput) -> Vec<FusedMoment> {
     }
 
     let click_budget = budget_for(&moments, MAX_STANDALONE_CLICKS);
-    let mut standalone_clicks: Vec<&ClickCluster> = clicks
+    let mut standalone_clicks: Vec<_> = clicks
         .iter()
         .filter(|c| !contains(&used_clicks, c.t_ms))
+        .filter_map(|c| normalize_at(c.x, c.y, c.t_ms).map(|coords| (c, coords)))
         .collect();
-    standalone_clicks.sort_by(|a, b| b.count.cmp(&a.count).then(cmp(a.t_ms, b.t_ms)));
+    standalone_clicks.sort_by(|(a, _), (b, _)| b.count.cmp(&a.count).then(cmp(a.t_ms, b.t_ms)));
     standalone_clicks.truncate(click_budget);
-    for click in standalone_clicks {
-        let Some((x, y)) = normalize_at(click.x, click.y, click.t_ms) else {
-            continue;
-        };
+    for (click, (x, y)) in standalone_clicks {
         let target = click
             .label
             .as_ref()
