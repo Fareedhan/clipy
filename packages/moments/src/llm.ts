@@ -161,6 +161,15 @@ export async function chatJSON<T = unknown>(opts: ChatOptions): Promise<{ parsed
     // Rules only. The planner's schema accepts an empty list.
     return { parsed: { moments: [] } as T, raw: { text: "" } };
   }
+  let parsedUrl: URL | null = null;
+  try {
+    parsedUrl = new URL(provider.baseUrl);
+  } catch {
+    // Not a URL at all: reported below.
+  }
+  if (parsedUrl?.protocol !== "http:" && parsedUrl?.protocol !== "https:") {
+    throw new LLMError({ message: "Model provider baseUrl must be an http:// or https:// URL", transient: false });
+  }
   // Every request carries the same transcript and credentials to the same endpoint.
   const url = `${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   const headers = {

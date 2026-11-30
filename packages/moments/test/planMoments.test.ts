@@ -5,6 +5,7 @@ import fixture from "./fixtures/flare-sample.json" with { type: "json" };
 import {
   boundInteractions,
   describePlannerError,
+  isTransientPlannerError,
   LLMError,
   MAX_PLANNER_INTERACTIONS,
   MODEL_ERROR,
@@ -825,5 +826,46 @@ describe("flare pointer coordinates", () => {
     );
     const flare = v2(plan).find((m) => m.source === "flare");
     expect(flare).toMatchObject({ timestamp_ms: 620, frame_at_ms: 2881, x: 0.6, y: 0.2 });
+  });
+});
+
+describe("provider.baseUrl validation", () => {
+  it("rejects unsupported protocols such as ftp:// as non-transient without retrying", async () => {
+    const err = await planMoments(payload(), {
+      provider: { baseUrl: "ftp://example.com/v1", model: "test/model" },
+    }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(LLMError);
+    expect((err as LLMError).transient).toBe(false);
+    expect(isTransientPlannerError(err)).toBe(false);
+    expect((err as LLMError).message).toBe("Model provider baseUrl must be an http:// or https:// URL");
+  });
+
+  it("rejects malformed URLs with a clear LLMError and supports rules fallback", async () => {
+    const err = await planMoments(payload(), {
+      provider: { baseUrl: "not-a-url", model: "test/model" },
+    }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(LLMError);
+    expect((err as LLMError).transient).toBe(false);
+    expect((err as LLMError).message).toBe("Model provider baseUrl must be an http:// or https:// URL");
+
+    const rulesOnly = await planMoments(payload());
+    const fallback = await planMoments(payload(), {
+      provider: { baseUrl: "not-a-url", model: "test/model" },
+      onModelFailure: "rules",
+    });
+    expect(fallback.planner).toBe("rules");
+    expect(fallback.modelFallback).toBe("provider_error");
+    expect(fallback.plan).toEqual(rulesOnly.plan);
+  });
+
+  it("accepts https:// URLs without failing scheme validation", async () => {
+    const err = await withModelProvider({ baseUrl: "https://example.com/v1", model: "test/model" }, () =>
+      chatJSON({ signal: AbortSignal.abort(), messages: [] }),
+    ).catch((e: unknown) => e);
+
+    expect(err).not.toBeInstanceOf(LLMError);
+    expect((err as Error).name).toBe("AbortError");
   });
 });
