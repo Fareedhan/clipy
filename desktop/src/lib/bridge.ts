@@ -1852,6 +1852,7 @@ export interface LocalRecordingDto {
   message: string;
   title?: string | null;
   segments: LocalTranscriptSegmentDto[];
+  transcriptGaps: string[];
   frames: LocalFrameDto[];
   clickCount: number;
 }

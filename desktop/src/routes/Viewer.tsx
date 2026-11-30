@@ -410,6 +410,8 @@ export default function Viewer() {
   const hasTitle = Boolean(recording.title);
   const dateText = recordedOn(recording.recordedAtMs, locale);
   const displayTitle = recording.title || (dateText ? t("recordedFrom", { date: dateText }) : t("untitled"));
+  const finished = recording.stage === "ready" || recording.stage === "failed";
+
   return (
     <main className="flex h-screen flex-col overflow-hidden bg-surface text-ink-text">
       <header className="flex items-center gap-4 border-b border-subtle px-6 py-3">
@@ -628,7 +630,11 @@ export default function Viewer() {
               )}
             </div>
             {lines.length === 0 ? (
-              <p className="text-[13px] text-ink-secondary">{recording.stage === "ready" ? t("noSpeech") : t("transcribing")}</p>
+              <p className="whitespace-pre-line text-[13px] text-ink-secondary">
+                {finished
+                  ? recording.transcriptGaps.join("\n") || t(recording.stage === "failed" ? "processingFailed" : "noSpeech")
+                  : t("transcribing")}
+              </p>
             ) : (
               <>
                 <div className="mb-3 flex items-center gap-1.5 rounded-lg border border-subtle bg-row/60 px-2.5 py-1.5 focus-within:border-sheet-link">
