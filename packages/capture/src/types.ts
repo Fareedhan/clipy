@@ -45,6 +45,12 @@ export interface CaptureOptions {
   cursor?: boolean;
   /** false (default), true (default device) or a device name. */
   microphone?: boolean | string;
+  /** Linux only: false (default), true (default sink's monitor) or a sink or monitor name (".monitor" is appended if missing). */
+  systemAudio?: boolean | string;
+  /** Linux: volume multiplier for the microphone when it is mixed with `systemAudio` (default 1, above 0 and at most 10). */
+  micGain?: number;
+  /** Linux: volume multiplier for the system audio when it is mixed with `microphone` (default 1, above 0 and at most 10). */
+  systemGain?: number;
   /** Linux only, e.g. ":99". Default: $DISPLAY. */
   xDisplay?: string;
 }

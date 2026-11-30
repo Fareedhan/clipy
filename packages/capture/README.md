@@ -10,6 +10,7 @@ It supports display selection, Linux window capture, optional microphone recordi
 - Display enumeration and selection.
 - Linux window capture.
 - Optional microphone recording.
+- Optional Linux system-audio recording (PulseAudio or PipeWire), mixed with the microphone when both are on.
 - Pointer movement and click tracking where supported.
 - H.264 video encoding.
 - Fragmented MP4 output to preserve playable recordings after interruptions.
@@ -200,6 +201,8 @@ startCapture(options: CaptureOptions): Promise<CaptureSession>
 | `fps` | `number` | Frames per second. Defaults to 30. |
 | `maxSeconds` | `number` | Optional automatic recording duration limit. |
 | `microphone` | `boolean \| string` | Enables microphone recording or selects a device. |
+| `micGain`, `systemGain` | `number` | Linux only. Volume multipliers (above 0, at most 10, default 1) for the microphone and the system audio when both are mixed. Ignored when only one is recorded. |
+| `systemAudio` | `boolean \| string` | Linux only. `true` records what the default output plays (its `.monitor` source, found with `pactl`); a string names a sink or monitor (`.monitor` is appended if missing). With `microphone` also on, both are mixed into one track (`amix`, `normalize=0`, `aresample=async=1`). A missing `pactl`, sink or `pulse` input adds a warning to `CaptureResult.warnings` and records without system audio. |
 | `xDisplay` | `string` | Linux X11 display. Defaults to `$DISPLAY`. |
 
 **Example**

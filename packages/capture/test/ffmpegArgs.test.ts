@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFfmpegArgs, even, pickH264Encoder, videoFilter, type CapturePlan } from "../src/ffmpegArgs.js";
+import { audioMixFilter, buildFfmpegArgs, checkGain, even, pickH264Encoder, supportsAmixNormalize, videoFilter, type CapturePlan } from "../src/ffmpegArgs.js";
 import { windowsPlans } from "../src/capture.js";
 import { parseScreensLine, primaryFirst } from "../src/sources.js";
 
@@ -47,6 +47,75 @@ describe("buildFfmpegArgs", () => {
     expect(alsa.join(" ")).toContain("-f alsa -i hw:1");
   });
 
+  it("records Linux system audio alone with the same single-audio shape", () => {
+    const args = buildFfmpegArgs({
+      ...base,
+      video: { backend: "x11grab", xDisplay: ":0" },
+      systemAudio: { backend: "pulse", device: "alsa_output.pci.analog-stereo.monitor" },
+    });
+    expect(args.filter((a) => a === "-i")).toHaveLength(2);
+    expect(args.join(" ")).toContain("-thread_queue_size 1024 -f pulse -i alsa_output.pci.analog-stereo.monitor");
+    expect(args.join(" ")).toContain("-map 0:v:0 -map 1:a:0");
+    expect(args).not.toContain("-filter_complex");
+    expect(after(args, "-c:a")).toBe("aac");
+  });
+
+  it("mixes Linux microphone and system audio with filter_complex", () => {
+    const args = buildFfmpegArgs({
+      ...base,
+      video: { backend: "x11grab", xDisplay: ":0" },
+      audio: { backend: "pulse", device: "default" },
+      systemAudio: { backend: "pulse", device: "alsa_output.pci.analog-stereo.monitor" },
+    });
+    expect(args.filter((a) => a === "-i")).toHaveLength(3);
+    const i1 = args.indexOf("-i");
+    const i2 = args.indexOf("-i", i1 + 1);
+    const i3 = args.indexOf("-i", i2 + 1);
+    expect(args[i1 + 1]).toBe(":0");
+    expect(args.slice(i1 + 2, i2 + 2)).toEqual(["-thread_queue_size", "1024", "-f", "pulse", "-i", "default"]);
+    expect(args.slice(i2 + 2, i3 + 2)).toEqual(["-thread_queue_size", "1024", "-f", "pulse", "-i", "alsa_output.pci.analog-stereo.monitor"]);
+
+    expect(after(args, "-filter_complex")).toBe(
+      "[1:a]aresample=async=1:first_pts=0,aformat=sample_rates=48000:channel_layouts=stereo[mic];" +
+        "[2:a]aresample=async=1:first_pts=0,aformat=sample_rates=48000:channel_layouts=stereo[sys];" +
+        "[mic][sys]amix=inputs=2:duration=longest:normalize=0:dropout_transition=0[aout]",
+    );
+    expect(args.join(" ")).toContain("-map 0:v:0 -map [aout]");
+    expect(after(args, "-vf")).toBe(videoFilter("x11grab"));
+    expect(after(args, "-c:a")).toBe("aac");
+  });
+
+  it("applies micGain and systemGain only when not 1", () => {
+    const args = buildFfmpegArgs({
+      ...base,
+      video: { backend: "x11grab", xDisplay: ":0" },
+      audio: { backend: "pulse", device: "default" },
+      systemAudio: { backend: "pulse", device: "sys.monitor" },
+      micGain: 1.5,
+      systemGain: 0.4,
+    });
+    expect(after(args, "-filter_complex")).toBe(
+      "[1:a]aresample=async=1:first_pts=0,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.5[mic];" +
+        "[2:a]aresample=async=1:first_pts=0,aformat=sample_rates=48000:channel_layouts=stereo,volume=0.4[sys];" +
+        "[mic][sys]amix=inputs=2:duration=longest:normalize=0:dropout_transition=0[aout]",
+    );
+  });
+
+  it("falls back to plain amix + volume=2 when normalize is unsupported", () => {
+    const args = buildFfmpegArgs({
+      ...base,
+      video: { backend: "x11grab", xDisplay: ":0" },
+      audio: { backend: "pulse", device: "default" },
+      systemAudio: { backend: "pulse", device: "sys.monitor" },
+      amixNormalize: false,
+    });
+    expect(after(args, "-filter_complex")).toBe(
+      "[1:a]aresample=async=1:first_pts=0,aformat=sample_rates=48000:channel_layouts=stereo[mic];" +
+        "[2:a]aresample=async=1:first_pts=0,aformat=sample_rates=48000:channel_layouts=stereo[sys];" +
+        "[mic][sys]amix=inputs=2:duration=longest:dropout_transition=0,volume=2[aout]",
+    );
+  });
+
   it("records a macOS screen with avfoundation and no audio", () => {
     const args = buildFfmpegArgs({ ...base, video: { backend: "avfoundation", device: "3" } });
     expect(args.join(" ")).toContain("-f avfoundation -capture_cursor 1 -capture_mouse_clicks 1 -framerate 30 -i 3:none");
@@ -63,6 +132,9 @@ describe("buildFfmpegArgs", () => {
   it("refuses avfoundation audio with another video backend", () => {
     expect(() =>
       buildFfmpegArgs({ ...base, video: { backend: "x11grab", xDisplay: ":0" }, audio: { backend: "avfoundation", device: "0" } }),
+    ).toThrow(/avfoundation/);
+    expect(() =>
+      buildFfmpegArgs({ ...base, video: { backend: "avfoundation", device: "3" }, systemAudio: { backend: "pulse", device: "sys.monitor" } }),
     ).toThrow(/avfoundation/);
   });
 
@@ -288,5 +360,32 @@ describe("windowsPlans", () => {
     expect(buildFfmpegArgs(ddagrab.plan).join(" ")).toContain("ddagrab=output_idx=2:");
     // No screen, so gdigrab records the whole virtual desktop.
     expect(buildFfmpegArgs(gdigrab.plan)).not.toContain("-offset_x");
+  });
+});
+
+describe("audioMixFilter and supportsAmixNormalize", () => {
+  it("switches between normalize=0 and the volume=2 fallback", () => {
+    expect(audioMixFilter(true)).toContain("normalize=0:dropout_transition=0[aout]");
+    expect(audioMixFilter(false)).toContain("dropout_transition=0,volume=2[aout]");
+    expect(audioMixFilter(false)).not.toContain("normalize=0");
+  });
+
+  it("detects normalize support from ffmpeg -h filter=amix output", () => {
+    expect(supportsAmixNormalize("   weights           <string>\n   normalize         <boolean>    ..F.A....T. Scale inputs\n")).toBe(true);
+    expect(supportsAmixNormalize("   weights           <string>\n")).toBe(false);
+  });
+});
+
+describe("checkGain", () => {
+  it("accepts an unset gain and any multiplier above 0 up to 10", () => {
+    expect(() => checkGain("micGain", undefined)).not.toThrow();
+    expect(() => checkGain("micGain", 0.5)).not.toThrow();
+    expect(() => checkGain("micGain", 10)).not.toThrow();
+  });
+
+  it("rejects zero, negatives, NaN, Infinity and anything above 10, naming the option", () => {
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 10.1]) {
+      expect(() => checkGain("systemGain", bad)).toThrow(/systemGain must be a number above 0 and at most 10/);
+    }
   });
 });

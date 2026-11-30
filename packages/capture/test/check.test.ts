@@ -1,3 +1,6 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkCapture, hasDevice, hasFilter } from "../src/check.js";
 import { looksLikeMacPermissionError, parseProbeJson } from "../src/capture.js";
@@ -62,6 +65,37 @@ describe("checkCapture", () => {
   it("flags an ffmpeg without x11grab or H.264", async () => {
     const result = await checkCapture("linux", { env: { ...ffmpegEnv, DISPLAY: ":0" }, run: runner({ "-devices": " DE alsa  ALSA\n", "-encoders": "" }) });
     expect(result.problems).toHaveLength(2);
+  });
+
+  it("hints about pactl only when system audio is requested and pactl is missing from PATH", async () => {
+    const emptyBin = mkdtempSync(join(tmpdir(), "clipy-check-nopactl-"));
+    try {
+      const quiet = await checkCapture("linux", {
+        env: { ...ffmpegEnv, PATH: emptyBin, DISPLAY: ":0" },
+        run: runner({ "-devices": DEVICES, "-encoders": ENCODERS }),
+      });
+      expect(quiet.hints.join(" ")).not.toMatch(/pactl/);
+
+      const missing = await checkCapture("linux", {
+        env: { ...ffmpegEnv, PATH: emptyBin, DISPLAY: ":0" },
+        run: runner({ "-devices": DEVICES, "-encoders": ENCODERS }),
+        systemAudio: true,
+      });
+      expect(missing.ok).toBe(true);
+      expect(missing.hints.join(" ")).toMatch(/pactl/);
+
+      const pactlPath = join(emptyBin, "pactl");
+      writeFileSync(pactlPath, "#!/bin/sh\nexit 0\n");
+      chmodSync(pactlPath, 0o755);
+      const present = await checkCapture("linux", {
+        env: { ...ffmpegEnv, PATH: emptyBin, DISPLAY: ":0" },
+        run: runner({ "-devices": DEVICES, "-encoders": ENCODERS }),
+        systemAudio: true,
+      });
+      expect(present.hints.join(" ")).not.toMatch(/pactl/);
+    } finally {
+      rmSync(emptyBin, { recursive: true, force: true });
+    }
   });
 
   it("on macOS, fails when no screen is listed and always gives the permission hint", async () => {
