@@ -892,6 +892,38 @@ describe("gemini", () => {
         expect(GeminiTranscript.safeParse(seg(s)).success).toBe(false);
       }
     });
+
+    it("reads each accepted string as the right number of seconds", () => {
+      const cases: Array<[string, number]> = [
+        ["12", 12],
+        ["12.5s", 12.5],
+        ["1:02.5", 62.5],
+        ["01:00:01", 3601],
+        [" 3 ", 3],
+        ["1: 05", 65],
+        ["2.", 2],
+        [".5", 0.5],
+      ];
+      for (const [s, seconds] of cases) {
+        const r = GeminiTranscript.safeParse(seg(s, 4000));
+        expect(r.success, s).toBe(true);
+        expect(r.data?.segments[0].start, s).toBe(seconds);
+      }
+    });
+
+    it("rejects number literals that are not plain decimals, matching the Rust port", () => {
+      // Number("0x1E") is 30, so these used to be accepted as 30, 3, 7 and 100 seconds.
+      for (const s of ["0x1E", "0b11", "0o7", "1e2", "0:0x10", "Infinity", "1_000"]) {
+        expect(GeminiTranscript.safeParse(seg(s, 4000)).success, s).toBe(false);
+      }
+    });
+
+    it("rejects a signed part, not only a negative total", () => {
+      // "1:-30" used to be read as 1*60 - 30 = 30 seconds, and "-0:05" as 5.
+      for (const s of ["1:-30", "-0:05", "1:00:-1", "+5", "1:+05", "-5"]) {
+        expect(GeminiTranscript.safeParse(seg(s, 4000)).success, s).toBe(false);
+      }
+    });
   });
 });
 

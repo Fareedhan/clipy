@@ -42,6 +42,19 @@ fn response_schema() -> Value {
     })
 }
 
+/// One part of a clock string: unsigned decimal digits with an optional
+/// fraction ("5", "05", "2.5", "2.", ".5"). `f64::from_str` alone would also
+/// take "-30" (so "1:-30" read as 1*60 - 30 = 30 s), "+5", "1e2", "inf" and
+/// "NaN". Same rule as the TypeScript package.
+fn clock_part(p: &str) -> Option<f64> {
+    let (int, frac) = p.split_once('.').unwrap_or((p, ""));
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if int.len() + frac.len() == 0 || !digits(int) || !digits(frac) {
+        return None;
+    }
+    p.parse().ok()
+}
+
 /// Seconds as a number, or "SS", "MM:SS", "HH:MM:SS(.ms)" strings the model sometimes writes.
 fn seconds(v: &Value) -> Option<f64> {
     let n = match v {
@@ -55,8 +68,7 @@ fn seconds(v: &Value) -> Option<f64> {
             }
             let mut acc = 0.0;
             for p in parts {
-                let x: f64 = p.trim().parse().ok()?;
-                acc = acc * 60.0 + x;
+                acc = acc * 60.0 + clock_part(p.trim())?;
             }
             acc
         }
@@ -194,6 +206,20 @@ mod tests {
         assert_eq!(seconds(&json!(-1)), None);
         assert_eq!(seconds(&json!("a:b")), None);
         assert_eq!(seconds(&json!(null)), None);
+    }
+
+    #[test]
+    fn seconds_take_only_plain_decimal_parts() {
+        assert_eq!(seconds(&json!("1: 05")), Some(65.0));
+        assert_eq!(seconds(&json!("2.")), Some(2.0));
+        assert_eq!(seconds(&json!(".5")), Some(0.5));
+        // A signed part used to be added in: "1:-30" read as 30 s, "-0:05" as 5 s.
+        for s in ["1:-30", "-0:05", "1:00:-1", "+5", "1:+05", "-5"] {
+            assert_eq!(seconds(&json!(s)), None, "{s}");
+        }
+        for s in ["1e2", "inf", "NaN", "0x1E", ".", "1.2.3", "", "1:", ":30"] {
+            assert_eq!(seconds(&json!(s)), None, "{s}");
+        }
     }
 
     #[test]
