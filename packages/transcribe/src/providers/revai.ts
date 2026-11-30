@@ -15,8 +15,30 @@ const Job = z
     id: z.string().min(1),
     status: z.string(),
     language: z.string().nullish(),
+    failure: z.unknown().optional(),
   })
   .passthrough();
+
+/**
+ * Rev.ai's `failure` is one of a fixed set of codes, so a known one can be
+ * turned into advice without echoing the provider. `failure_detail` is free
+ * text and is never used.
+ */
+const FAILURE_MESSAGES: Record<string, string> = {
+  download_failure: "the provider could not read the uploaded audio",
+  invalid_media: "the audio format is not supported",
+  empty_media: "the recording has no audio",
+  duration_exceeded: "the recording is longer than the provider accepts",
+  duration_too_short: "the recording is shorter than the provider accepts",
+  insufficient_balance: "the account is out of credit",
+  invoicing_limit_exceeded: "the account has reached its invoicing limit",
+  custom_vocabulary: "the provider rejected the custom vocabulary",
+};
+
+export function revaiFailureMessage(failure: unknown): string {
+  const known = typeof failure === "string" && Object.hasOwn(FAILURE_MESSAGES, failure) ? FAILURE_MESSAGES[failure] : undefined;
+  return known ?? "the provider reported an error for this audio";
+}
 
 const TranscriptElement = z
   .object({
@@ -113,7 +135,7 @@ export async function transcribeRevAI(
   const pollSignal = input.signal ? AbortSignal.any([input.signal, clock.signal]) : clock.signal;
   try {
     while (job.status !== "transcribed") {
-      if (job.status === "failed") throw new ProviderError(provider, undefined, "the provider reported an error for this audio");
+      if (job.status === "failed") throw new ProviderError(provider, undefined, revaiFailureMessage(job.failure));
       if (clock.signal.aborted || Date.now() - started >= timeoutMs) {
         throw new ProviderError(provider, undefined, "timed out waiting for the transcript");
       }
