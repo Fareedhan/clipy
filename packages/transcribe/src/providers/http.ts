@@ -269,6 +269,40 @@ export async function requestJson<T = unknown>(
   }
 }
 
+/** Consecutive transient poll errors tolerated before abandoning an async job. */
+export const MAX_POLL_FAILURES = 5;
+
+export function isTransientProviderError(err: unknown): boolean {
+  if (!(err instanceof ProviderError)) return false;
+  if (err.status === undefined) return true;
+  return err.status === 408 || err.status === 429 || (err.status >= 500 && err.status < 600);
+}
+
+/**
+ * Run one job-status poll. Resets `failures.count` on success; on a transient
+ * failure within `maxFailures` (while `signal` has not aborted), returns `null`
+ * so the caller can try again on the next tick.
+ */
+export async function tryPollJson<T = unknown>(
+  provider: string,
+  url: string,
+  init: RequestInit,
+  signal: AbortSignal | undefined,
+  failures: { count: number },
+  maxFailures: number = MAX_POLL_FAILURES,
+): Promise<T | null> {
+  try {
+    const data = await requestJson<T>(provider, url, init, signal);
+    failures.count = 0;
+    return data;
+  } catch (err) {
+    if (!signal?.aborted && isTransientProviderError(err) && ++failures.count < maxFailures) {
+      return null;
+    }
+    throw err;
+  }
+}
+
 function cancelled(): Error {
   const err = new Error("Transcription was cancelled");
   err.name = "AbortError";

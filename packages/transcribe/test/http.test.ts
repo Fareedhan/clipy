@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
-import { ProviderError, joinUrl, request } from "../src/providers/http.js";
+import { ProviderError, isTransientProviderError, joinUrl, request } from "../src/providers/http.js";
 
 /** A server that reads the whole upload, then answers with `status`. */
 async function answerWith(status: number): Promise<{ url: string; close: () => Promise<void> }> {
@@ -135,5 +135,21 @@ describe("joinUrl", () => {
 
   it("leaves slashes inside the path alone", () => {
     expect(joinUrl("https://api.example.com", "v2/transcript//abc/")).toBe("https://api.example.com/v2/transcript//abc/");
+  });
+});
+
+describe("isTransientProviderError", () => {
+  it("classifies network errors, 408, 429, and 5xx as transient", () => {
+    expect(isTransientProviderError(new ProviderError("p", undefined, "network error (ECONNRESET)"))).toBe(true);
+    for (const status of [408, 429, 500, 502, 503, 504]) {
+      expect(isTransientProviderError(new ProviderError("p", status))).toBe(true);
+    }
+  });
+
+  it("treats permanent 4xx, 200 parse errors, and non-provider errors as non-transient", () => {
+    for (const status of [200, 400, 401, 403, 404, 413, 422]) {
+      expect(isTransientProviderError(new ProviderError("p", status))).toBe(false);
+    }
+    expect(isTransientProviderError(new Error("boom"))).toBe(false);
   });
 });

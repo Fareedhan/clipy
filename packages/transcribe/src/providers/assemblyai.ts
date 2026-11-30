@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
 import type { HostedProviderConfig } from "../types.js";
-import { joinUrl, ProviderError, requestJson, sleep } from "./http.js";
+import { joinUrl, ProviderError, requestJson, sleep, tryPollJson } from "./http.js";
 import { groupWordsForLanguage, toTimeline } from "../chunking.js";
 import { speakerField, uploadProgress, type AudioInput, type EngineOutput } from "./common.js";
 
@@ -81,13 +81,20 @@ export async function transcribeAssemblyAI(
   const timeoutError = new ProviderError(provider, undefined, "timed out waiting for the transcript");
   const pollSignal = input.signal ? AbortSignal.any([input.signal, deadline.signal]) : deadline.signal;
   const timer = setTimeout(() => deadline.abort(timeoutError), timeoutMs);
+  const pollFailures = { count: 0 };
   try {
     while (job.status !== "completed") {
       if (job.status === "error") throw new ProviderError(provider, undefined, "the provider reported an error for this audio");
       await sleep(pollMs, pollSignal);
-      const next = Job.safeParse(
-        await requestJson(provider, joinUrl(base, `v2/transcript/${encodeURIComponent(job.id)}`), { headers: auth }, pollSignal),
+      const raw = await tryPollJson(
+        provider,
+        joinUrl(base, `v2/transcript/${encodeURIComponent(job.id)}`),
+        { headers: auth },
+        pollSignal,
+        pollFailures,
       );
+      if (raw === null) continue;
+      const next = Job.safeParse(raw);
       if (!next.success) throw new ProviderError(provider, 200, "unexpected answer shape");
       job = next.data;
       report(Math.min(0.95, 0.2 + (Date.now() - started) / Math.max(60_000, input.info.durationSec * 300)));
