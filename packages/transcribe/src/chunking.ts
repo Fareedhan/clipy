@@ -188,6 +188,9 @@ export function mergePieces(pieces: PieceResult[]): TranscriptSegment[] {
     for (const s of segments) {
       const rawStart = s.start + plan.extractStartSec;
       const rawEnd = Math.max(s.end, s.start) + plan.extractStartSec;
+      // Wholly outside the audio, zero-length ones included (clamping would
+      // pin those to an edge instead of dropping them).
+      if (rawEnd < audioStart || rawStart > audioEnd) continue;
       const start = clamp(rawStart);
       const end = clamp(rawEnd);
       if (end <= start && rawEnd > rawStart) continue;
