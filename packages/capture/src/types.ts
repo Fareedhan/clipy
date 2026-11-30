@@ -38,6 +38,7 @@ export interface CaptureOptions {
   outPath: string;
   /** Default 30. */
   fps?: number;
+  quality?: "small" | "balanced" | "high";
   /** Stop automatically after this many seconds. */
   maxSeconds?: number;
   /** Draw the cursor in the recorded video. Default: true. */
