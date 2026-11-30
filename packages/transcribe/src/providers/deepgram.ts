@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import type { HostedProviderConfig } from "../types.js";
 import { joinUrl, ProviderError, requestJson } from "./http.js";
 import { groupWordsForLanguage, toTimeline, type RelativeSegment } from "../chunking.js";
-import { speakerField, uploadProgress, type AudioInput, type EngineOutput } from "./common.js";
+import { languageCode, speakerField, uploadProgress, type AudioInput, type EngineOutput } from "./common.js";
 
 export const DEEPGRAM_BASE_URL = "https://api.deepgram.com";
 export const DEEPGRAM_DEFAULT_MODEL = "nova-3";
@@ -82,7 +82,7 @@ export async function transcribeDeepgram(
   input.onProgress?.(1);
   return {
     segments: toTimeline(segments, input.info.durationSec),
-    language: config.language ?? channel?.detected_language,
+    language: config.language ?? languageCode(channel?.detected_language),
     engine: `deepgram:${model}`,
     gaps: [],
   };

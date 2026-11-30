@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import type { HostedProviderConfig } from "../types.js";
 import { joinUrl, ProviderError, requestJson, sleep, tryPollJson } from "./http.js";
 import { groupWordsForLanguage, toTimeline } from "../chunking.js";
-import { speakerField, uploadProgress, type AudioInput, type EngineOutput } from "./common.js";
+import { languageCode, speakerField, uploadProgress, type AudioInput, type EngineOutput } from "./common.js";
 
 export const ASSEMBLYAI_BASE_URL = "https://api.assemblyai.com";
 
@@ -118,7 +118,7 @@ export async function transcribeAssemblyAI(
   report(1);
   return {
     segments: toTimeline(segments, input.info.durationSec),
-    language: config.language ?? job.language_code ?? undefined,
+    language: config.language ?? languageCode(job.language_code),
     engine: `assemblyai${config.model ? `:${config.model}` : ""}`,
     gaps: [],
   };

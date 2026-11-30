@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { throwIfAborted } from "../audio.js";
 import { groupWordsIntoSegments, toTimeline, type TimedWord } from "../chunking.js";
 import type { HostedProviderConfig } from "../types.js";
-import type { AudioInput, EngineOutput } from "./common.js";
+import { languageCode, type AudioInput, type EngineOutput } from "./common.js";
 import { joinUrl, ProviderError, requestJson, sleep, tryPollJson } from "./http.js";
 
 export const REVAI_BASE_URL = "https://api.rev.ai";
@@ -154,7 +154,7 @@ export async function transcribeRevAI(
   input.onProgress?.(1);
   return {
     segments: toTimeline(groupWordsIntoSegments(words), input.info.durationSec),
-    language: config.language ?? (job.language || undefined),
+    language: config.language ?? languageCode(job.language),
     engine: `revai${model ? `:${model}` : ""}`,
     gaps: [],
   };

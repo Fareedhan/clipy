@@ -7,7 +7,7 @@
 import { z } from "zod";
 import type { HostedProviderConfig } from "../types.js";
 import { joinUrl, ProviderError, requestJson } from "./http.js";
-import { runInPieces, type AudioInput, type EngineOutput } from "./common.js";
+import { languageCode, runInPieces, type AudioInput, type EngineOutput } from "./common.js";
 
 export const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 export const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
@@ -113,7 +113,7 @@ export async function transcribeGemini(
     const parsed = GeminiTranscript.safeParse(json);
     if (!parsed.success) throw new ProviderError(provider, 200, "the answer did not match the transcript format");
     return {
-      language: parsed.data.language || undefined,
+      language: languageCode(parsed.data.language),
       segments: parsed.data.segments
         .filter((s) => s.text.trim() && s.start <= durSec + 1)
         .map((s) => {

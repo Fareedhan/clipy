@@ -12,7 +12,7 @@
 import { z } from "zod";
 import type { OpenAICompatibleConfig } from "../types.js";
 import { joinUrl, ProviderError, requestJson } from "./http.js";
-import { maxSecForBytes, runInPieces, wholePieceSegment, type AudioInput, type EngineOutput } from "./common.js";
+import { languageCode, maxSecForBytes, runInPieces, wholePieceSegment, type AudioInput, type EngineOutput } from "./common.js";
 
 /**
  * OpenAI's GPT-4o transcription models, dated snapshots and the diarize
@@ -63,12 +63,12 @@ export async function transcribeOpenAICompatible(
     if (!parsed.success) throw new ProviderError(provider, 200, "unexpected answer shape");
     const segs = parsed.data.segments;
     if (segs && segs.length > 0) {
-      return { language: parsed.data.language, segments: segs.map((s) => ({ start: s.start, end: s.end, text: s.text })) };
+      return { language: languageCode(parsed.data.language), segments: segs.map((s) => ({ start: s.start, end: s.end, text: s.text })) };
     }
     // Plain text only, always the case for the GPT-4o models: one segment, trimmed
     // to the speech in the piece for them (other models keep their old behaviour).
     const text = parsed.data.text ?? "";
-    return { language: parsed.data.language, segments: wholePieceSegment(text, durSec, textOnly && text.trim() ? await silences() : []) };
+    return { language: languageCode(parsed.data.language), segments: wholePieceSegment(text, durSec, textOnly && text.trim() ? await silences() : []) };
   });
   return { segments, language: config.language ?? language, engine: `openai-compatible:${config.model}`, gaps };
 }

@@ -47,7 +47,14 @@ export interface TranscribeResult {
   segments: TranscriptSegment[];
   /** Which engine produced the segments, e.g. `local:english-fast` or `deepgram:nova-3`. */
   engine: string;
-  /** The requested language, or the engine's reported language when it chose one. */
+  /**
+   * The requested language, or else the engine's reported one. Either way a
+   * lowercase ISO 639-1 code (`"en"`, `"zh"`), or for a language that has
+   * none, its ISO 639-3 code (`"yue"`). Every engine reports this one form,
+   * whatever its provider returned (`"english"`, `"eng"`, `"en_us"`). Absent
+   * when no language was requested and the engine reports none or one that
+   * cannot be recognised.
+   */
   language?: string;
   /** Stretches of the recording that have no transcript, and why. */
   gaps: TranscriptGap[];
