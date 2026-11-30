@@ -118,6 +118,22 @@ export function samplesToEvents(samples: readonly PointerSample[], startedAt: nu
   return events;
 }
 
+/** How long before the end the samples may stop before the caller is told. */
+export const POINTER_GAP_LIMIT_MS = 3000;
+
+/**
+ * A warning when the samples end well before the recording does. A helper
+ * prints one every interval whether or not the pointer moves, so a long gap
+ * means it stopped partway. null when the samples reach the end, or when there
+ * are none (the sampler's `stop()` reports that).
+ */
+export function pointerGapWarning(samples: readonly PointerSample[], endedAt: number): string | null {
+  if (samples.length === 0) return null;
+  const gapMs = endedAt - samples.reduce((latest, s) => Math.max(latest, s.t), 0);
+  if (gapMs <= POINTER_GAP_LIMIT_MS) return null;
+  return `pointer positions stopped ${Math.round(gapMs / 1000)}s before the recording ended; later moves and clicks are missing`;
+}
+
 // ---------------------------------------------------------------------------
 // Running a helper
 // ---------------------------------------------------------------------------
