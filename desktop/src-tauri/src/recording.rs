@@ -887,16 +887,24 @@ impl RecordingController {
             dir = crate::local::directory(app, &recording_id)?;
         }
         std::fs::create_dir_all(&dir).context("create recordings dir")?;
-        #[cfg(target_os = "macos")]
-        if mode == crate::types::RecordingMode::Local {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        }
-        ensure_recording_disk_space(&dir)?;
         let file_path = if mode == crate::types::RecordingMode::Local {
-            crate::local::start(app, dir.clone(), true)?;
+            // The take's folder exists from here on. A start refused below
+            // (no disk space, the previous take still processing) must not
+            // leave it behind empty: the library never lists a folder with
+            // no status, so nothing would ever clear it.
+            let started = (|| {
+                #[cfg(target_os = "macos")]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+                }
+                ensure_recording_disk_space(&dir)?;
+                crate::local::start(app, dir.clone(), true)
+            })();
+            remove_take_folder_on_error(&dir, started)?;
             dir.join("recording.mp4")
         } else {
+            ensure_recording_disk_space(&dir)?;
             dir.join(format!("{recording_id}.mp4"))
         };
 
@@ -4044,6 +4052,18 @@ fn probe_mp4_duration_ms(path: &std::path::Path) -> Option<u64> {
     } else {
         None
     }
+}
+
+/// Passes `result` through, first removing `dir` when the start failed and
+/// the folder is still empty. `remove_dir` refuses a folder with anything in
+/// it, so a take that wrote files before failing keeps them.
+fn remove_take_folder_on_error<T>(dir: &std::path::Path, result: Result<T>) -> Result<T> {
+    if result.is_err() {
+        if let Err(error) = std::fs::remove_dir(dir) {
+            tracing::debug!("kept the folder of a take that did not start: {error}");
+        }
+    }
+    result
 }
 
 fn ensure_recording_disk_space(dir: &std::path::Path) -> Result<()> {
@@ -10990,5 +11010,49 @@ mod still_screen_start_tests {
     fn a_paused_start_waits_for_a_frame_after_the_resume() {
         let now = Instant::now();
         assert!(first_frame_from_setup(Some(frame(now)), now, true).is_none());
+    }
+}
+
+#[cfg(test)]
+mod take_folder_tests {
+    use super::remove_take_folder_on_error;
+
+    #[test]
+    fn failed_start_removes_the_empty_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("take");
+        std::fs::create_dir(&dir).unwrap();
+        let result: anyhow::Result<()> = remove_take_folder_on_error(
+            &dir,
+            Err(anyhow::anyhow!(
+                "Wait for the current local recording to finish processing"
+            )),
+        );
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Wait for the current local recording to finish processing"
+        );
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn failed_start_keeps_a_folder_with_files() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("take");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("status.json"), b"{}").unwrap();
+        let result: anyhow::Result<()> =
+            remove_take_folder_on_error(&dir, Err(anyhow::anyhow!("failed after writing")));
+        assert!(result.is_err());
+        assert!(dir.join("status.json").is_file());
+    }
+
+    #[test]
+    fn started_take_keeps_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("take");
+        std::fs::create_dir(&dir).unwrap();
+        assert_eq!(remove_take_folder_on_error(&dir, Ok(7)).unwrap(), 7);
+        assert!(dir.is_dir());
     }
 }
