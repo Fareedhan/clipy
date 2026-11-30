@@ -291,6 +291,8 @@ export interface TimedWord {
 }
 
 const SENTENCE_END = /[.!?…。！？]["'’”)\]}」』）]?$/;
+/** Opening punctuation that begins a phrase rather than closing the previous one. */
+const OPENING_PUNCT = /^[(\[{“‘「『（¿¡]/u;
 
 /**
  * Group words into readable segments: break at a speaker change, at a sentence
@@ -301,6 +303,7 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner = " "): Relati
   const segs: RelativeSegment[] = [];
   let cur: TimedWord[] = [];
   let curSpeaker: string | undefined;
+  let sentenceEnded = false;
   const flush = () => {
     if (cur.length === 0) return;
     const text = cur
@@ -319,13 +322,32 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner = " "): Relati
     }
     cur = [];
     curSpeaker = undefined;
+    sentenceEnded = false;
   };
   for (const w of words) {
-    if (!w.text.trim()) continue;
+    const trimmed = w.text.trim();
+    if (!trimmed) continue;
     const last = cur[cur.length - 1];
+    // Closing/trailing punctuation never starts a segment: models often emit a
+    // mark after the pause, length limit, or speaker boundary following its word.
+    if (last && !/[\p{L}\p{N}]/u.test(trimmed) && !OPENING_PUNCT.test(trimmed)) {
+      const withinSegment =
+        !sentenceEnded &&
+        w.start - last.end <= SEGMENT_GAP_SEC &&
+        w.end - cur[0].start <= SEGMENT_MAX_SEC &&
+        (curSpeaker === undefined || w.speaker === undefined || w.speaker === curSpeaker);
+      const nextEnd = withinSegment ? Math.max(last.end, w.end) : last.end;
+      const mergedText = `${last.text.trim()}${trimmed}`;
+      cur[cur.length - 1] = { ...last, end: nextEnd, text: mergedText };
+      if (SENTENCE_END.test(mergedText) && nextEnd - cur[0].start >= 3) {
+        sentenceEnded = true;
+      }
+      continue;
+    }
     if (
       last &&
-      (w.start - last.end > SEGMENT_GAP_SEC ||
+      (sentenceEnded ||
+        w.start - last.end > SEGMENT_GAP_SEC ||
         w.end - cur[0].start > SEGMENT_MAX_SEC ||
         (curSpeaker !== undefined && w.speaker !== undefined && w.speaker !== curSpeaker))
     ) {
@@ -333,7 +355,9 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner = " "): Relati
     }
     if (w.speaker !== undefined) curSpeaker ??= w.speaker;
     cur.push(w);
-    if (SENTENCE_END.test(w.text.trim()) && w.end - cur[0].start >= 3) flush();
+    if (SENTENCE_END.test(trimmed) && w.end - cur[0].start >= 3) {
+      sentenceEnded = true;
+    }
   }
   flush();
   return segs;
