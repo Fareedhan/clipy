@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   chatJSON,
   LLMError,
+  MAX_COMPLETION_BYTES,
   MODEL_ERROR,
   withModelProvider,
   type ChatOptions,
@@ -214,6 +215,85 @@ describe("chatJSON", () => {
       new Promise<string>((resolve) => setTimeout(() => resolve("still open"), 1000)),
     ]);
     expect(outcome).toBe("closed");
+  });
+
+  it("rejects a response whose Content-Length exceeds the limit without downloading the body", async () => {
+    let responseClosed!: Promise<void>;
+    let responseEnded: boolean | undefined;
+    const prefix = Buffer.from('{"choices":');
+    const server = await createMockServer((_req, res) => {
+      responseClosed = new Promise<void>((resolve) => {
+        res.once("close", () => {
+          responseEnded = res.writableEnded;
+          resolve();
+        });
+      });
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Content-Length": String(MAX_COMPLETION_BYTES + 1),
+      });
+      res.write(prefix);
+      // Let the request finish if a regression stops cancelling oversized bodies.
+      const finishIfNotCancelled = setTimeout(() => res.end(), 100);
+      res.once("close", () => clearTimeout(finishIfNotCancelled));
+    });
+
+    const provider: ModelProvider = { baseUrl: server.baseUrl, model: "test-model" };
+    await expect(withModelProvider(provider, () => chatJSON(defaultOpts))).rejects.toMatchObject({
+      name: "LLMError",
+      message: MODEL_ERROR.tooLarge,
+      transient: false,
+      upstreamStatus: 200,
+    });
+    await responseClosed;
+    expect(responseEnded).toBe(false);
+  });
+
+  it("stops reading a streamed response after it exceeds the limit", async () => {
+    const chunk = Buffer.alloc(64 * 1024, 0x78);
+    const maxChunks = (MAX_COMPLETION_BYTES / chunk.byteLength) * 4;
+    let contentLength: string | number | undefined;
+    let streamedBytes = 0;
+    let responseClosed!: Promise<void>;
+    let responseEnded: boolean | undefined;
+    const server = await createMockServer((_req, res) => {
+      responseClosed = new Promise<void>((resolve) => {
+        res.once("close", () => {
+          responseEnded = res.writableEnded;
+          resolve();
+        });
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      contentLength = res.getHeader("content-length") as string | number | undefined;
+
+      void (async () => {
+        for (let index = 0; index < maxChunks && !res.destroyed; index++) {
+          const canContinue = res.write(chunk);
+          streamedBytes += chunk.byteLength;
+          if (!canContinue) {
+            await Promise.race([
+              new Promise<void>((resolve) => res.once("drain", resolve)),
+              responseClosed,
+            ]);
+          } else {
+            await Promise.race([new Promise((resolve) => setTimeout(resolve, 2)), responseClosed]);
+          }
+        }
+        if (!res.destroyed) res.end();
+      })().catch(() => undefined);
+    });
+
+    const provider: ModelProvider = { baseUrl: server.baseUrl, model: "test-model" };
+    await expect(withModelProvider(provider, () => chatJSON(defaultOpts))).rejects.toMatchObject({
+      name: "LLMError",
+      message: MODEL_ERROR.tooLarge,
+      transient: false,
+      upstreamStatus: 200,
+    });
+    await responseClosed;
+    expect(contentLength).toBeUndefined();
+    expect(responseEnded).toBe(false);
+    expect(streamedBytes).toBeLessThan(maxChunks * chunk.byteLength);
   });
 
   it("refuses a 302 redirect rather than following it", async () => {
