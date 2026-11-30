@@ -120,6 +120,14 @@ function endsRun(err: ProviderError, succeeded: number): boolean {
   return STOP_STATUSES.has(err.status) || (err.status === 400 && succeeded === 0);
 }
 
+/** The silences inside one piece, in seconds relative to the start of its audio. */
+export function silencesInPiece(silences: SilenceSpan[], p: Pick<ChunkPlan, "extractStartSec" | "extractDurSec">): SilenceSpan[] {
+  const end = p.extractStartSec + p.extractDurSec;
+  return silences
+    .filter((s) => s.endSec > p.extractStartSec && s.startSec < end)
+    .map((s) => ({ startSec: Math.max(0, s.startSec - p.extractStartSec), endSec: Math.min(p.extractDurSec, s.endSec - p.extractStartSec) }));
+}
+
 /**
  * Send the audio to a provider in pieces small enough for its upload limit,
  * cut in silences, one piece at a time, and merge the results. A piece with
@@ -130,11 +138,15 @@ function endsRun(err: ProviderError, succeeded: number): boolean {
  * instead when cancelled, on an error that ends the run (see endsRun), on any
  * error that is not a ProviderError, and, with the first error, when every
  * piece that was sent failed.
+ *
+ * `run` is called once per piece with its audio and length. Its third
+ * argument gives that piece's silences (relative to the piece) for engines
+ * that return plain text; the silences are only looked for when it is called.
  */
 export async function runInPieces(
   input: AudioInput,
   limits: ChunkLimits,
-  run: (wav: Buffer, durSec: number) => Promise<PieceOutput>,
+  run: (wav: Buffer, durSec: number, silences: () => Promise<SilenceSpan[]>) => Promise<PieceOutput>,
 ): Promise<{ segments: TranscriptSegment[]; language?: string; gaps: TranscriptGap[] }> {
   const total = input.info.durationSec;
   const silences = total > limits.maxSec ? await input.silences() : [];
@@ -154,7 +166,7 @@ export async function runInPieces(
     const wav =
       plan.length === 1 ? await readFile(input.wavPath) : await readWavSlice(input.wavPath, input.info, p.extractStartSec, p.extractDurSec);
     try {
-      const out = await run(wav, p.extractDurSec);
+      const out = await run(wav, p.extractDurSec, async () => silencesInPiece(await input.silences(), p));
       language ??= out.language;
       pieces.push({ plan: p, segments: out.segments });
     } catch (err) {
