@@ -2724,6 +2724,7 @@ fn current_keyboard_state() -> Option<[bool; KEY_STATES]> {
 /// A slot per key, rather than one shared slot, keeps each press its own
 /// edge: rolled-over typing (S pressed while A is still down) is two presses,
 /// as it is on macOS, not one.
+#[cfg(not(target_os = "macos"))]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn windows_key_slot(key: device_query::Keycode) -> usize {
     use device_query::Keycode;
@@ -2748,6 +2749,7 @@ fn windows_key_slot(key: device_query::Keycode) -> usize {
 }
 
 /// The key-state map for the keys `device_query` reports held on Windows.
+#[cfg(not(target_os = "macos"))]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn keyboard_state_from_keycodes(
     held: impl IntoIterator<Item = device_query::Keycode>,
@@ -2832,6 +2834,7 @@ mod tests {
     }
 
     /// Every `device_query` 4.0.1 key, in declaration order.
+    #[cfg(not(target_os = "macos"))]
     #[rustfmt::skip]
     const ALL_KEYCODES: [device_query::Keycode; 112] = {
         use device_query::Keycode::*;
@@ -2848,6 +2851,7 @@ mod tests {
         ]
     };
 
+    #[cfg(not(target_os = "macos"))]
     fn is_windows_modifier(key: device_query::Keycode) -> bool {
         use device_query::Keycode::*;
         matches!(
@@ -2868,6 +2872,7 @@ mod tests {
         )
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn windows_modifiers_keep_the_macos_codes_flares_are_read_from() {
         use device_query::Keycode::*;
@@ -2887,6 +2892,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn every_other_windows_key_is_recorded_as_typed_in_a_slot_of_its_own() {
         let mut seen = std::collections::HashMap::new();
@@ -2910,6 +2916,7 @@ mod tests {
 
     /// The key edges the poll loop records for successive `device_query`
     /// readings, as sidecar `(kind, time_ms, key_code)`.
+    #[cfg(not(target_os = "macos"))]
     fn windows_key_edges(
         polls: &[(f64, &[device_query::Keycode])],
     ) -> Vec<(&'static str, f64, u16)> {
@@ -2928,6 +2935,7 @@ mod tests {
         edges
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn windows_records_a_key_pressed_under_control_as_typed() {
         use device_query::Keycode::{LControl, Z};
@@ -2959,6 +2967,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn windows_rolled_over_typing_is_one_press_per_key() {
         use device_query::Keycode::{A, S};
@@ -2975,6 +2984,7 @@ mod tests {
     /// three times, pointer resting at (400, 300) in a 10 s take. Recorded as
     /// Windows used to (Control only) the planner makes it a Flare; recorded
     /// as Windows now does, it is a shortcut and no Flare.
+    #[cfg(not(target_os = "macos"))]
     #[cfg(feature = "local")]
     #[test]
     fn windows_control_shortcut_is_not_planned_as_a_flare() {
