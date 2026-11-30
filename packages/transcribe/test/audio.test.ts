@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { countAudioTracks, detectSilences, extractAudio, measureMeanVolume, probeMedia, readWavInfo, readWavSlice } from "../src/audio.js";
 import { transcribe } from "../src/index.js";
 import type { AudioTrack } from "../src/types.js";
-import { ffmpeg, hasFfmpeg, tempDir } from "./helpers.js";
+import { fakeServer, ffmpeg, hasFfmpeg, json, tempDir } from "./helpers.js";
 
 const dir = tempDir();
 const video = join(dir, "clip.mp4");
@@ -149,6 +149,62 @@ describe.skipIf(!hasFfmpeg)("extractAudio with more than one audio track", () =>
 
   it("still reports a file with no audio as having no audio track", async () => {
     await expect(extractAudio(silentVideo, join(dir, "track-none.wav"), undefined, "mix")).rejects.toThrow(/no audio track/);
+  });
+});
+
+describe.skipIf(!hasFfmpeg)("MPEG-TS program audio", () => {
+  const shared = join(dir, "shared.ts");
+  beforeAll(() => {
+    ff([
+      "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-map", "0:a", "-c:a", "mp2",
+      "-metadata:s:a:0", "language=eng", "-program", "program_num=1:st=0", "-program", "program_num=2:st=0", shared,
+    ]);
+  });
+
+  it("counts one stream shared by two programs once", async () => {
+    expect(await countAudioTracks(shared)).toBe(1);
+  });
+
+  it("mixes the shared stream into the same PCM as track zero", async () => {
+    const first = join(dir, "first.wav");
+    const mix = join(dir, "mix.wav");
+    await extractAudio(shared, first, undefined, 0);
+    await extractAudio(shared, mix, undefined, "mix");
+    const info = await readWavInfo(mix);
+    expect(info).toMatchObject({ sampleRate: 16000, channels: 1, bitsPerSample: 16 });
+    expect(info.dataBytes).toBeGreaterThan(0);
+    const pcm = readFileSync(mix).subarray(info.dataOffset, info.dataOffset + info.dataBytes);
+    expect(pcm.some(byte => byte !== 0)).toBe(true);
+    const firstInfo = await readWavInfo(first);
+    expect(pcm.equals(readFileSync(first).subarray(firstInfo.dataOffset, firstInfo.dataOffset + firstInfo.dataBytes))).toBe(true);
+  });
+
+  it("rejects a second audio ordinal when both programs use the first", async () => {
+    await expect(extractAudio(shared, join(dir, "missing.wav"), undefined, 1)).rejects.toThrow(/has 1 audio track, so there is no audio track 1/);
+  });
+
+  it("counts distinct streams with identical audio formats separately", async () => {
+    const distinct = join(dir, "distinct.mkv");
+    ff([
+      "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-map", "0:a", "-map", "0:a", "-c:a", "mp2",
+      // Header-like text in the title is not a third stream.
+      "-metadata", "title=Stream listing\u2028  Stream #0:2: Audio: mp2", distinct,
+    ]);
+    expect(await countAudioTracks(distinct)).toBe(2);
+  });
+
+  it("transcribes the shared stream when mixing is requested", async () => {
+    const server = await fakeServer((_req, res) => json(res, {
+      results: { utterances: [{ start: 0, end: 0.5, transcript: "Shared track." }] },
+    }));
+    try {
+      const result = await transcribe(shared, { kind: "deepgram", apiKey: "test", baseUrl: server.url }, { audioTrack: "mix" });
+      expect(server.requests).toHaveLength(1);
+      expect(result.segments).toEqual([{ startMs: 0, endMs: 500, text: "Shared track." }]);
+      expect(result.gaps).not.toContainEqual(expect.objectContaining({ reason: "no audio track" }));
+    } finally {
+      await server.close();
+    }
   });
 });
 

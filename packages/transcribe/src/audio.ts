@@ -145,11 +145,15 @@ export async function probeMedia(inputPath: string, signal?: AbortSignal): Promi
  */
 export async function countAudioTracks(inputPath: string, signal?: AbortSignal): Promise<number> {
   const header = await runFfmpeg(["-hide_banner", "-nostdin", "-i", ffmpegInput(inputPath)], signal, 64 * 1024);
-  const streams = header.stderr.match(/Stream #\d+:\d+[^\n]*: Audio:/g) ?? [];
-  if (streams.length === 0 && OPEN_FAILED_RE.test(header.stderr)) {
+  // MPEG-TS programs can list the same input stream more than once.
+  const streamIds = new Set<string>();
+  for (const [, id] of header.stderr.matchAll(/(?:^|\n)[ \t]*Stream #(\d+:\d+)[^:\r\n]*: Audio:/g)) {
+    streamIds.add(id);
+  }
+  if (streamIds.size === 0 && OPEN_FAILED_RE.test(header.stderr)) {
     throw new Error((await unreadableInput(inputPath, header.stderr)) ?? `ffmpeg could not read ${inputPath}`);
   }
-  return streams.length;
+  return streamIds.size;
 }
 
 /**
