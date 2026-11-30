@@ -11,7 +11,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use serde_json::Value;
@@ -365,14 +365,37 @@ fn user_content(input: &Input, cursor_context: &Json) -> String {
         .to_json_string()
 }
 
-/// The chat completions request. `reasoning` is the form OpenAI's reasoning
-/// models accept: `max_completion_tokens` instead of `max_tokens`, and no
-/// temperature (they take only the default).
-fn request_body(model: &str, content: &str, reasoning: bool) -> String {
+/// How a request is sent. Both start off and are switched on, each at most
+/// once, by a 400 that asks for them (see `BadRequest`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RequestForm {
+    /// The form OpenAI's reasoning models accept: `max_completion_tokens`
+    /// instead of `max_tokens`, and no temperature (they take only the default).
+    reasoning: bool,
+    /// `response_format` as a `json_schema` for any JSON object instead of
+    /// `json_object`, which LM Studio refuses.
+    object_schema: bool,
+}
+
+/// The chat completions request.
+fn request_body(model: &str, content: &str, form: RequestForm) -> String {
     let message = |role: &str, text: &str| {
         Json::obj()
             .with("role", Json::Str(role.into()))
             .with("content", Json::Str(text.into()))
+    };
+    let format = if form.object_schema {
+        let schema = Json::obj()
+            .with("name", Json::Str("json_object".into()))
+            .with(
+                "schema",
+                Json::obj().with("type", Json::Str("object".into())),
+            );
+        Json::obj()
+            .with("type", Json::Str("json_schema".into()))
+            .with("json_schema", schema)
+    } else {
+        Json::obj().with("type", Json::Str("json_object".into()))
     };
     let body = Json::obj().with("model", Json::Str(model.into())).with(
         "messages",
@@ -381,17 +404,13 @@ fn request_body(model: &str, content: &str, reasoning: bool) -> String {
             message("user", content),
         ]),
     );
-    let body = if reasoning {
+    let body = if form.reasoning {
         body.with("max_completion_tokens", Json::Num(4096.0))
     } else {
         body.with("temperature", Json::Num(0.0))
             .with("max_tokens", Json::Num(4096.0))
     };
-    body.with(
-        "response_format",
-        Json::obj().with("type", Json::Str("json_object".into())),
-    )
-    .to_json_string()
+    body.with("response_format", format).to_json_string()
 }
 
 fn headers(config: &ProviderConfig) -> Result<HeaderMap, PlannerError> {
@@ -428,38 +447,21 @@ async fn spoken_cues(
     }
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
     let headers = headers(config)?;
-    let mut reasoning = false;
-    let mut body = request_body(&config.model, content, reasoning);
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| PlannerError::InvalidConfig("could not start an HTTP client".into()))?;
     let mut attempt = 1;
+    // Learned from the first 400 that asks for it, and kept for later attempts.
+    let mut form = RequestForm::default();
     loop {
-        let mut rejects_sampling_params = false;
-        let result = match one_attempt(
-            &client,
-            &url,
-            &headers,
-            &body,
-            config.attempt_timeout,
-            &mut rejects_sampling_params,
-        )
-        .await
-        {
+        let result = match one_attempt(&client, &url, &headers, config, content, &mut form).await {
             Ok(value) => parse_spoken_cues(&value, duration_ms),
             Err(e) => Err(e),
         };
         match result {
             Ok(cues) => return Ok(cues),
             Err(error) => {
-                if rejects_sampling_params && !reasoning {
-                    // A reasoning model: the same request in the form it
-                    // accepts, at once and once, without using up an attempt.
-                    reasoning = true;
-                    body = request_body(&config.model, content, reasoning);
-                    continue;
-                }
                 if attempt >= ATTEMPTS || !error.is_retryable() {
                     return Err(error);
                 }
@@ -497,47 +499,58 @@ async fn one_attempt(
     client: &reqwest::Client,
     url: &str,
     headers: &HeaderMap,
-    body: &str,
-    timeout: Duration,
-    rejects_sampling_params: &mut bool,
+    config: &ProviderConfig,
+    content: &str,
+    form: &mut RequestForm,
 ) -> Result<Value, PlannerError> {
-    let mut response = client
-        .post(url)
-        .headers(headers.clone())
-        .timeout(timeout)
-        .body(body.to_string())
-        .send()
+    let send = |form, timeout| {
+        client
+            .post(url)
+            .headers(headers.clone())
+            .timeout(timeout)
+            .body(request_body(&config.model, content, form))
+            .send()
+    };
+    let started = Instant::now();
+    let mut response = send(*form, config.attempt_timeout)
         .await
         .map_err(|e| network_error(&e))?;
+    // A 400 can ask for the request in another form: send it again in that
+    // form at once, within this attempt's time and without using up an
+    // attempt. Each change is made once, so this ends.
+    while response.status() == 400 {
+        let next = match classify_bad_request(&mut response).await? {
+            BadRequest::SamplingParams if !form.reasoning => RequestForm {
+                reasoning: true,
+                ..*form
+            },
+            BadRequest::ObjectSchema if !form.object_schema => RequestForm {
+                object_schema: true,
+                ..*form
+            },
+            _ => break,
+        };
+        *form = next;
+        let remaining = config
+            .attempt_timeout
+            .checked_sub(started.elapsed())
+            .ok_or(PlannerError::Timeout)?;
+        response = send(*form, remaining)
+            .await
+            .map_err(|e| network_error(&e))?;
+    }
     let status = response.status().as_u16();
     if (300..400).contains(&status) {
         return Err(PlannerError::Redirect { status });
     }
     if !response.status().is_success() {
-        // The body can echo the transcript, so it never goes into the error.
-        // A 400 is read only to tell whether a reasoning model refused
-        // max_tokens or the temperature.
-        if status == 400 {
-            *rejects_sampling_params = names_sampling_params(&mut response).await;
-        }
+        // The body can echo the transcript, so it is not included in the error.
         return Err(PlannerError::Http {
             status,
             transient: status == 408 || status == 429 || status >= 500,
         });
     }
-    if response
-        .content_length()
-        .is_some_and(|n| n > MAX_COMPLETION_BYTES as u64)
-    {
-        return Err(PlannerError::TooLarge { status });
-    }
-    let mut bytes: Vec<u8> = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| network_error(&e))? {
-        if bytes.len() + chunk.len() > MAX_COMPLETION_BYTES {
-            return Err(PlannerError::TooLarge { status });
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+    let bytes = read_capped(&mut response, MAX_COMPLETION_BYTES).await?;
     let text = String::from_utf8_lossy(&bytes);
     let completion: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let content = &completion["choices"][0]["message"]["content"];
@@ -554,31 +567,69 @@ async fn one_attempt(
 }
 
 /// Largest 400 body read to classify it.
-const MAX_ERROR_BYTES: usize = 64 * 1024;
+const MAX_ERROR_BYTES: usize = 4096;
 
-/// Does a 400's error name `max_tokens` or `temperature`? OpenAI's reasoning
-/// models (the o-series and GPT-5) refuse both; which models those are is
-/// only known from the answer. Only the error's `param` and `message` are
-/// looked at, to decide, and nothing from the body is kept.
-async fn names_sampling_params(response: &mut reqwest::Response) -> bool {
+/// What a 400 asks to change in the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BadRequest {
+    /// It names `max_tokens` or `temperature`: OpenAI's reasoning models (the
+    /// o-series and GPT-5) refuse both, and which models those are is only
+    /// known from the answer.
+    SamplingParams,
+    /// It names `response_format` and offers `json_schema`, as LM Studio does.
+    ObjectSchema,
+    Other,
+}
+
+/// Reads a 400's error to tell what it asks for. Only the error's `param`
+/// and `message` are looked at, and nothing from the body is kept.
+async fn classify_bad_request(
+    response: &mut reqwest::Response,
+) -> Result<BadRequest, PlannerError> {
+    let bytes = match read_capped(response, MAX_ERROR_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(PlannerError::Timeout) => return Err(PlannerError::Timeout),
+        Err(_) => return Ok(BadRequest::Other),
+    };
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let error = &body["error"];
+    let message = error
+        .as_str()
+        .or_else(|| error["message"].as_str())
+        .unwrap_or("");
+    if message.contains("response_format") && message.contains("json_schema") {
+        return Ok(BadRequest::ObjectSchema);
+    }
+    let names_sampling_params =
+        [error["param"].as_str().unwrap_or(""), message]
+            .iter()
+            .any(|text| {
+                text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .any(|word| word == "max_tokens" || word == "temperature")
+            });
+    Ok(if names_sampling_params {
+        BadRequest::SamplingParams
+    } else {
+        BadRequest::Other
+    })
+}
+
+async fn read_capped(
+    response: &mut reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, PlannerError> {
+    let status = response.status().as_u16();
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(PlannerError::TooLarge { status });
+    }
     let mut bytes: Vec<u8> = Vec::new();
-    while let Ok(Some(chunk)) = response.chunk().await {
-        if bytes.len() + chunk.len() > MAX_ERROR_BYTES {
-            return false;
+    while let Some(chunk) = response.chunk().await.map_err(|e| network_error(&e))? {
+        if bytes.len() + chunk.len() > limit {
+            return Err(PlannerError::TooLarge { status });
         }
         bytes.extend_from_slice(&chunk);
     }
-    let Ok(body) = serde_json::from_slice::<Value>(&bytes) else {
-        return false;
-    };
-    let error = &body["error"];
-    [&error["param"], &error["message"]]
-        .iter()
-        .filter_map(|v| v.as_str())
-        .any(|text| {
-            text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                .any(|word| word == "max_tokens" || word == "temperature")
-        })
+    Ok(bytes)
 }
 
 /// The JSON inside a ```json fence, or the text itself (`stripCodeFence`):
