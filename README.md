@@ -267,14 +267,19 @@ Use a two-letter ISO 639-1 code supported by your model. Codes are saved in
 lowercase. To use the engine's default, omit the field and unset the env var.
 The `english-fast` model accepts only `en`.
 
-To let a model pick spoken moments too ("this button", "it breaks here"), point
-Clipy at a model you run yourself:
+To let a model pick spoken moments too ("this button", "it breaks here"), start
+Ollama and run `ollama list`. Use the name from the `NAME` column, including
+its tag. If you have no models yet, `ollama pull qwen2.5:3b` installs the one
+used in this example:
 
 ```bash
-export CLIPY_MODEL_PROVIDER=ollama          # or: lmstudio, custom
-export CLIPY_MODEL=<model you pulled>
+export CLIPY_MODEL_PROVIDER=ollama
+export CLIPY_MODEL=qwen2.5:3b
+clipy local status
 clipy record --local --mic
 ```
+
+For LM Studio or a custom endpoint, see the [provider settings](packages/config/README.md).
 
 Hosted providers work the same way (`openrouter`, `openai`, `gemini`, `groq`)
 with `CLIPY_MODEL_API_KEY`, or save the choice with
