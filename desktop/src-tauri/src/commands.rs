@@ -1642,8 +1642,9 @@ async fn run_native_studio_export(
             repo_root = %repo_root.display(),
             "native Studio export using dev renderer"
         );
+        let npm_bin = if cfg!(windows) { "npm.cmd" } else { "npm" };
         tokio::task::spawn_blocking(move || {
-            std::process::Command::new("npm")
+            std::process::Command::new(npm_bin)
                 .current_dir(&repo_root)
                 .args([
                     "exec",
