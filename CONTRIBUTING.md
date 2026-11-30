@@ -83,6 +83,27 @@ skip when it is unavailable; pure and stub-server tests still run. Set
 `CLIPY_FFMPEG` to the full path of a custom ffmpeg executable to use it for
 both test fixtures and transcription. The other package tests run anywhere.
 
+### Troubleshooting
+
+- **pnpm has the wrong version.** The root `package.json` pins `pnpm@10.18.0`,
+  so `pnpm --version` should print `10.18.0`. If it prints another version,
+  run `corepack enable`, open a new terminal, then check with
+  `corepack pnpm --version`; it should print `10.18.0`.
+- **Node.js is too old.** With Node.js `v18.20.8`, pnpm prints:
+  `WARN Unsupported engine: wanted: {"node":">=20.19"} (current: {"node":"v18.20.8","pnpm":"10.18.0"})`.
+  Install Node.js 20.19 or newer, open a new terminal, confirm with
+  `node --version`, then retry the install.
+- **ffmpeg is missing.** Transcription tests that need media processing are
+  skipped, and using transcription on a media file reports:
+  `ffmpeg was not found. Install ffmpeg (https://ffmpeg.org/download.html) and make sure it is on your PATH, or set CLIPY_FFMPEG to its full path.`
+  Install ffmpeg and confirm `ffmpeg -version` works, or set `CLIPY_FFMPEG`
+  to the full path of `ffmpeg` (on Windows, `ffmpeg.exe`).
+- **Linux capture tests are skipped.** When a prerequisite is missing, Vitest
+  marks `Linux capture on a virtual display` as skipped; the suite does not
+  print a separate Xvfb error. It runs only on Linux with Xvfb and an ffmpeg
+  build that includes `x11grab` and `libx264`. Install the prerequisites with
+  `sudo apt-get install ffmpeg xvfb xauth libxtst6`, then rerun `pnpm test`.
+
 `packages/moments/src/generated/` is generated from the code the hosted
 Clipy uses, so both pick moments the same way. Propose changes to it in a
 pull request as usual; a maintainer applies the change at its source so the
