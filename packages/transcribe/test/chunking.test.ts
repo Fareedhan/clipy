@@ -146,6 +146,15 @@ describe("planChunks", () => {
     expect(plan[1].extractDurSec).toBeCloseTo(260 + 2.5 - 125.5);
   });
 
+  it("uses the earlier silence when two cuts are equally close to the target", () => {
+    const plan = planChunks(
+      [{ startSec: 10.5, endSec: 11.5 }, { startSec: 8.5, endSec: 9.5 }],
+      30,
+      { targetSec: 10, maxSec: 14, overlapSec: 0, minSec: 2 },
+    );
+    expect(plan[0].keepEndSec).toBe(9);
+  });
+
   it("cuts mid-audio when there is no silence, and still never exceeds the limit", () => {
     const plan = planChunks([], 3600, parakeet);
     assertTiles(plan, 3600, parakeet.maxSec);
