@@ -6564,9 +6564,13 @@ async fn start_capture<R: Runtime>(
         let mut mixed_audio_frames: u64 = 0;
 
         let mut discarded_video: u64 = 0;
-        while video_rx.try_recv().is_ok() {
+        // The newest frame of the setup. WGC sends a frame only when the screen
+        // changes, so on a still screen it is the only picture there will be.
+        let mut setup_frame: Option<WinVideoFrame> = None;
+        while let Ok(f) = video_rx.try_recv() {
             discarded_video += 1;
-        } 
+            setup_frame = Some(f);
+        }
         if let Some(rx) = mic_rx.as_mut() {
             while rx.try_recv().is_ok() {}
         }
@@ -6578,31 +6582,37 @@ async fn start_capture<R: Runtime>(
         // no place before the first frame (it would land at 0, over the start
         // of the take), and the channels are unbounded, so a pause on a still
         // screen would otherwise pile it up.
-        let first_frame = loop {
-            tokio::select! {
-                biased;
-                maybe_v = video_rx.recv() => match maybe_v {
-                    Some(f) if pump_pause.captured_while_paused(f.captured_at) => {}
-                    other => break other,
-                },
-                maybe_mic = async {
-                    match mic_rx.as_mut() {
-                        Some(rx) => rx.recv().await,
-                        None => std::future::pending().await,
+        let now = Instant::now();
+        let seeded = first_frame_from_setup(setup_frame, now, pump_pause.captured_while_paused(now));
+        let first_frame = if seeded.is_some() {
+            seeded
+        } else {
+            loop {
+                tokio::select! {
+                    biased;
+                    maybe_v = video_rx.recv() => match maybe_v {
+                        Some(f) if pump_pause.captured_while_paused(f.captured_at) => {}
+                        other => break other,
+                    },
+                    maybe_mic = async {
+                        match mic_rx.as_mut() {
+                            Some(rx) => rx.recv().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        if maybe_mic.is_none() {
+                            mic_rx = None;
+                        }
                     }
-                } => {
-                    if maybe_mic.is_none() {
-                        mic_rx = None;
-                    }
-                }
-                maybe_lb = async {
-                    match loopback_rx.as_mut() {
-                        Some(rx) => rx.recv().await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    if maybe_lb.is_none() {
-                        loopback_rx = None;
+                    maybe_lb = async {
+                        match loopback_rx.as_mut() {
+                            Some(rx) => rx.recv().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        if maybe_lb.is_none() {
+                            loopback_rx = None;
+                        }
                     }
                 }
             }
@@ -7314,6 +7324,31 @@ mod pause_window_tests {
         assert_eq!(win_timeline_offset(&pause, t0, t0 + ms(10_000)), ms(7_000));
         assert_eq!(win_timeline_offset(&pause, t0, t0 + ms(25_000)), ms(14_000));
     }
+}
+
+/// The first frame of a Windows take, from the newest frame WGC sent while the
+/// recording was being set up.
+///
+/// WGC sends a frame only when something on screen changes. Dropping the setup
+/// frames left the pump waiting for a change before the take could start, and
+/// it discards audio while it waits: a take over a still screen came out with
+/// no picture at all, and lost everything said before the first change. The
+/// newest setup frame is the screen as it still is, so it starts the take now.
+/// None while paused or when setup produced no frame; the pump then waits for
+/// the next frame as before.
+#[cfg(target_os = "windows")]
+fn first_frame_from_setup(
+    frame: Option<WinVideoFrame>,
+    now: Instant,
+    paused: bool,
+) -> Option<WinVideoFrame> {
+    if paused {
+        return None;
+    }
+    frame.map(|frame| WinVideoFrame {
+        captured_at: now,
+        ..frame
+    })
 }
 
 /// Convert a WGC BGRA frame into an `ffmpeg::frame::Video` with the
@@ -10917,5 +10952,42 @@ mod windows_mic_warning_tests {
         ] {
             assert!(crate::i18n::has_error_code(sentence), "{sentence}");
         }
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod still_screen_start_tests {
+    use super::{first_frame_from_setup, WinVideoFrame};
+    use std::time::{Duration, Instant};
+
+    fn frame(captured_at: Instant) -> WinVideoFrame {
+        WinVideoFrame {
+            bgra: vec![7; 4 * 4 * 2],
+            width: 4,
+            height: 2,
+            captured_at,
+        }
+    }
+
+    #[test]
+    fn a_still_screen_starts_from_the_newest_setup_frame_now() {
+        let setup = Instant::now();
+        let now = setup + Duration::from_millis(400);
+        let first = first_frame_from_setup(Some(frame(setup)), now, false)
+            .expect("a still screen must not wait for a change that never comes");
+        assert_eq!(first.captured_at, now, "the take starts now, not at setup");
+        assert_eq!((first.width, first.height), (4, 2));
+        assert_eq!(first.bgra, vec![7; 32], "the picture is the one on screen");
+    }
+
+    #[test]
+    fn without_a_setup_frame_the_pump_waits_as_before() {
+        assert!(first_frame_from_setup(None, Instant::now(), false).is_none());
+    }
+
+    #[test]
+    fn a_paused_start_waits_for_a_frame_after_the_resume() {
+        let now = Instant::now();
+        assert!(first_frame_from_setup(Some(frame(now)), now, true).is_none());
     }
 }
