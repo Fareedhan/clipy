@@ -67,9 +67,9 @@ type StepId =
 
 // The local edition has no account, so no sign-in step. Dictation is the
 // cloud edition only, where Talk and the dictionary are; on Windows it also
-// offers the recommended model's Download, since nothing downloads by itself
-// there. Transcription (the automatic download) is the cloud edition on
-// macOS only. It comes after the permission steps on purpose: granting
+// offers the recommended model's Download, to start it before the automatic
+// download that follows setup. The Transcription step is the cloud edition
+// on macOS only. It comes after the permission steps on purpose: granting
 // Screen Recording can make macOS ask for a quit and reopen, which would
 // stop a download started earlier.
 const STEPS: StepId[] = LOCAL_EDITION
@@ -1351,8 +1351,9 @@ function DictationStep({ onBack, onNext }: { onBack: () => void; onNext: () => v
 }
 
 /** Windows onboarding: Dictate turns words into text with a model on this
- *  PC, so offer the recommended one right here. Nothing downloads until the
- *  button is pressed. */
+ *  PC, so offer the recommended one right here. It also downloads by itself
+ *  about 90 s after setup (`model_auto_download`); this button only starts
+ *  it sooner. */
 function WindowsModelDownload() {
   const t = useDesktopT();
   const [model, setModel] = useState<TranscriptionModelDto | null>(null);

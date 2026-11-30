@@ -39,25 +39,33 @@ pub enum LocalModelId {
     /// user's dictionary as a prompt. The Mac app's only; the TS package and
     /// the CLI do not know it, and its folder (`whisper-small`) is its own.
     WhisperSmall,
+    /// NVIDIA Parakeet TDT 0.6B v2, English only, int8 transducer on the CPU.
+    /// The Windows app's default (the Mac runs the same model on the Neural
+    /// Engine instead). Takes the dictionary as hotwords like
+    /// `english-words`. Its folder (`parakeet-en`) is its own; the TS package
+    /// and the CLI do not know it.
+    ParakeetEn,
 }
 
 impl LocalModelId {
-    pub const ALL: [LocalModelId; 4] = [
+    pub const ALL: [LocalModelId; 5] = [
         LocalModelId::EnglishFast,
         LocalModelId::EnglishWords,
         LocalModelId::Multilingual,
         LocalModelId::WhisperSmall,
+        LocalModelId::ParakeetEn,
     ];
 
     /// The id shared with the TS package and the CLI (`english-fast`,
-    /// `multilingual`); `english-words` and `whisper-small` exist in this
-    /// crate only.
+    /// `multilingual`); `english-words`, `whisper-small` and `parakeet-en`
+    /// exist in this crate only.
     pub fn as_str(self) -> &'static str {
         match self {
             LocalModelId::EnglishFast => "english-fast",
             LocalModelId::EnglishWords => "english-words",
             LocalModelId::Multilingual => "multilingual",
             LocalModelId::WhisperSmall => "whisper-small",
+            LocalModelId::ParakeetEn => "parakeet-en",
         }
     }
 
@@ -71,6 +79,7 @@ impl LocalModelId {
             LocalModelId::EnglishWords => &ENGLISH_WORDS,
             LocalModelId::Multilingual => &MULTILINGUAL,
             LocalModelId::WhisperSmall => &WHISPER_SMALL,
+            LocalModelId::ParakeetEn => &PARAKEET_EN,
         }
     }
 
@@ -79,15 +88,17 @@ impl LocalModelId {
     /// build cannot run should not be offered for download.
     pub fn engine_available(self) -> bool {
         match self {
-            LocalModelId::EnglishFast | LocalModelId::EnglishWords | LocalModelId::Multilingual => {
-                cfg!(feature = "local")
-            }
+            LocalModelId::EnglishFast
+            | LocalModelId::EnglishWords
+            | LocalModelId::Multilingual
+            | LocalModelId::ParakeetEn => cfg!(feature = "local"),
             LocalModelId::WhisperSmall => cfg!(feature = "whisper"),
         }
     }
 
     /// Whether the model reads the dictionary words passed to
-    /// [`crate::transcribe_local_with_words`]: `english-words` as hotwords.
+    /// [`crate::transcribe_local_with_words`]: `english-words` and
+    /// `parakeet-en` as hotwords.
     /// `whisper-small` reads them as its prompt only while
     /// `whisper_engine::WHISPER_DICTIONARY_PROMPT` is on (off: the
     /// 2026-11-29 benchmark measured the prompt rewriting 9% of the words
@@ -95,7 +106,7 @@ impl LocalModelId {
     /// spelling pass still applies).
     pub fn takes_words(self) -> bool {
         match self {
-            LocalModelId::EnglishWords => true,
+            LocalModelId::EnglishWords | LocalModelId::ParakeetEn => true,
             LocalModelId::WhisperSmall => crate::whisper_engine::WHISPER_DICTIONARY_PROMPT,
             LocalModelId::EnglishFast | LocalModelId::Multilingual => false,
         }
@@ -263,6 +274,52 @@ static WHISPER_SMALL: LocalModel = LocalModel {
         path: "ggml-small-q5_1.bin",
         bytes: 190_085_487,
         archive: None,
+    }],
+};
+
+// NVIDIA Parakeet TDT 0.6B v2 as the sherpa-onnx project's int8 transducer
+// export (482 MB download, 661 MB unpacked). The Windows app's default: on
+// the 2026-11-29 benchmark v2 had the lowest word error rate of every model
+// tried (7.1%, against 9.0 to 9.3% for the 110M models). Measured 2026-11-30
+// on a 4-core x86 Linux box: 0.13x real time on 2 threads for 30 s of speech
+// (a 10 s dictation in about 1.3 s), 0.09x on 4 threads. Long pieces drop
+// words: on a 5-minute reading, 130 s pieces lost 190 of 812 words and one
+// 300 s pass lost about 100, while 20 to 60 s pieces were all complete, so
+// pieces stay at 30 s or less (`local::chunking_for`).
+static PARAKEET_EN: LocalModel = LocalModel {
+    id: "parakeet-en",
+    label: "Parakeet English (TDT 0.6B v2)",
+    license: "CC-BY-4.0",
+    attribution: "NVIDIA Parakeet TDT 0.6B v2 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), CC-BY-4.0, converted to ONNX int8 by the sherpa-onnx project",
+    version: "parakeet-tdt-0.6b-v2-int8-1",
+    size_bytes: 482_440_461,
+    files: &[ModelFile {
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+        sha256: "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
+        path: "parakeet-tdt-0.6b-v2.tar.bz2",
+        bytes: 482_440_461,
+        archive: Some(&[
+            ArchiveMember {
+                name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/encoder.int8.onnx",
+                path: "encoder.int8.onnx",
+                sha256: "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b",
+            },
+            ArchiveMember {
+                name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/decoder.int8.onnx",
+                path: "decoder.int8.onnx",
+                sha256: "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41",
+            },
+            ArchiveMember {
+                name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/joiner.int8.onnx",
+                path: "joiner.int8.onnx",
+                sha256: "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
+            },
+            ArchiveMember {
+                name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/tokens.txt",
+                path: "tokens.txt",
+                sha256: "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
+            },
+        ]),
     }],
 };
 
@@ -1062,6 +1119,44 @@ mod tests {
         );
         assert_eq!(
             LocalModelId::EnglishWords.engine_available(),
+            cfg!(feature = "local")
+        );
+    }
+
+    #[test]
+    fn parakeet_en_is_the_0_6b_transducer_archive_in_its_own_folder() {
+        let m = LocalModelId::ParakeetEn.spec();
+        assert_eq!(m.id, "parakeet-en");
+        assert_eq!(
+            LocalModelId::parse("parakeet-en"),
+            Some(LocalModelId::ParakeetEn)
+        );
+        assert_eq!(m.files.len(), 1);
+        assert_eq!(m.files[0].bytes, m.size_bytes);
+        assert!(m.files[0]
+            .url
+            .ends_with("/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2"));
+        let members = m.files[0].archive.expect("an archive");
+        assert!(members.iter().all(|member| member.sha256.len() == 64
+            && member
+                .name
+                .starts_with("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/")));
+        let names: Vec<&str> = model_file_paths(LocalModelId::ParakeetEn, Path::new("/m"))
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "encoder.int8.onnx",
+                "decoder.int8.onnx",
+                "joiner.int8.onnx",
+                "tokens.txt"
+            ]
+        );
+        assert!(LocalModelId::ParakeetEn.takes_words());
+        assert_eq!(
+            LocalModelId::ParakeetEn.engine_available(),
             cfg!(feature = "local")
         );
     }

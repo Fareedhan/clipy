@@ -452,7 +452,7 @@
         },
         "introWindows": "The recommended English model listens for these words while you talk, and every local transcript spells them exactly as you typed them."
       },
-      "introWindows": "Clipy transcribes your Local recordings after you stop. Download the recommended open-source model to transcribe on this PC instead, so the audio never leaves it. Dictate uses the model too."
+      "introWindows": "Clipy downloads its recommended open-source model by itself, then transcribes your Local recordings and dictation on this PC, so the audio never leaves it. You can pick another model below. Until a model is ready, or with Clipy (online), Clipy transcribes each Local recording after you stop."
     }
   },
   "ui": {
@@ -1262,7 +1262,7 @@
       "keyOff": "Pick a dictation key in Settings, Shortcuts, and talk instead of typing anywhere.",
       "learnBody": "If Clipy mishears a name, fix it right there and click somewhere else. Clipy adds the word to your dictionary and shows a pop-up with Undo, so it is spelled right next time.",
       "learnHint": "Uses Accessibility. Password fields are never read, and only the words you fixed are kept, on this Mac.",
-      "modelWindows": "Clipy turns what you say into text on this PC, with a free model you download once. Download it now so the key works straight away; you can also do it later in Settings, Transcription."
+      "modelWindows": "Clipy turns what you say into text on this PC, with a free model. It downloads by itself in the background a little after setup. Download it now so the key works straight away; Settings, Transcription has other models."
     },
     "find": {
       "titleMenuBar": "Clipy lives in your menu bar",
@@ -1500,12 +1500,14 @@
     "eyebrow": "Transcription",
     "downloadingTitle": "Downloading {model}",
     "downloadingBody": "Clipy's recommended transcription model ({size}). It runs on this Mac, so your audio never leaves it.",
+    "downloadingBodyWindows": "Clipy's recommended transcription model ({size}). It runs on this PC, so your audio never leaves it.",
     "percent": "{percent}%",
     "pausedBusy": "Paused while you record. It picks up again afterwards.",
     "pausedNetwork": "Paused until you are back on Wi-Fi.",
     "pausedDisk": "Paused. It needs about {size} free.",
     "retrying": "The download stopped. Clipy tries again in a moment.",
     "finished": "Transcription now uses {model} on this Mac. Change in Settings.",
+    "finishedWindows": "Transcription now uses {model} on this PC. Change in Settings.",
     "cancel": "Cancel",
     "hide": "Hide",
     "dismiss": "Dismiss"

@@ -51,7 +51,7 @@ pub struct Transcript { segments: Vec<Segment>, engine: String, language: Option
 pub struct Segment { start_ms: u64, end_ms: u64, text: String }
 pub struct Gap { start_ms: u64, end_ms: u64, reason: String }
 
-pub enum LocalModelId { EnglishFast, EnglishWords, Multilingual, WhisperSmall } // "english-fast", "english-words", "multilingual", "whisper-small"
+pub enum LocalModelId { EnglishFast, EnglishWords, Multilingual, WhisperSmall, ParakeetEn } // "english-fast", "english-words", "multilingual", "whisper-small", "parakeet-en"
 pub enum ProviderConfig {                                // the TS TranscriptionConfig kinds
     None,
     Local { model: LocalModelId },
@@ -102,12 +102,13 @@ let transcript = match clipy_local_stt::transcribe_local(&pcm, model, Some(&mode
 | `english-words` | The same Parakeet 110M exported as a transducer (`sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8`), int8, English (CC-BY-4.0), `.tar.bz2`; takes the dictionary as sherpa-onnx hotwords | 108 MB | as `english-fast` |
 | `multilingual` | OpenAI Whisper base, int8, about 99 languages (MIT), pinned to Hugging Face commit `bb53ee2` | 161 MB | under 28 s, no overlap, silent pieces skipped |
 | `whisper-small` | OpenAI Whisper small, ggml q5_1, about 99 languages (MIT), whisper.cpp's conversion pinned to Hugging Face commit `5359861` of `ggerganov/whisper.cpp`; needs the `whisper` feature; can take the dictionary as a prompt (off, see below) | 190 MB | as `multilingual`; whisper.cpp segment times kept |
+| `parakeet-en` | NVIDIA Parakeet TDT 0.6B v2 as a transducer (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8`), int8, English (CC-BY-4.0), `.tar.bz2`; takes the dictionary as sherpa-onnx hotwords; the Windows app's default on an English PC | 482 MB | at most 30 s, about 25 s, cut in silences, 2.5 s overlap (longer pieces drop words: 130 s pieces lost a quarter of a 5-minute reading on 2026-11-30) |
 
-`english-words` and `whisper-small` are this crate's only, used by the Mac
-app; the TS package and the CLI do not list them. `english-fast` and `multilingual` stay as they are so
+`english-words`, `whisper-small` and `parakeet-en` are this crate's only, used
+by the desktop app; the TS package and the CLI do not list them. `english-fast` and `multilingual` stay as they are so
 the CLI and the Windows local edition keep sharing them.
 
-### Dictionary hotwords (`english-words`)
+### Dictionary hotwords (`english-words`, `parakeet-en`)
 
 `transcribe_local_with_words` splits each word into the model's own
 SentencePiece pieces (greedy longest match over `tokens.txt`, `hotwords.rs`),

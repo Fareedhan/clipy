@@ -8,6 +8,7 @@ import {
   onTranscriptionModelProgress,
   type ModelAutoDownloadDto,
 } from "../lib/bridge";
+import { isWindows } from "../lib/platform";
 
 function megabytes(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
@@ -29,11 +30,11 @@ export function modelNoticeKind(status: ModelAutoDownloadDto | null): "progress"
 /**
  * The recorder's small notice for the default transcription model's
  * automatic download: progress with Cancel while it runs
- * or is paused, then once "Transcription now uses … on this Mac". It sits
+ * or is paused, then once "Transcription now uses … on this Mac" (or PC). It sits
  * above the controls like the What's new card and moves nothing. Cancel is
  * remembered for good (Settings still offers Download); ✕ hides the progress
  * for this launch, or retires the "now uses" note. The parent renders it only
- * while idle, on macOS in the official app.
+ * while idle, on macOS and Windows in the official app.
  */
 export function ModelDownloadNotice({
   onError,
@@ -118,14 +119,14 @@ export function ModelDownloadNotice({
       </button>
       <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-flash-600">{t("eyebrow")}</p>
       {kind === "finished" ? (
-        <p className="mt-1 pr-6 text-[12.5px] leading-snug text-ink-text">{t("finished", { model: model.label })}</p>
+        <p className="mt-1 pr-6 text-[12.5px] leading-snug text-ink-text">{t(isWindows ? "finishedWindows" : "finished", { model: model.label })}</p>
       ) : (
         <>
           <p className="mt-0.5 pr-6 text-[13.5px] font-semibold tracking-[-0.01em] text-ink-text">
             {t("downloadingTitle", { model: model.label })}
           </p>
           <p className="mt-0.5 text-[12px] leading-snug text-ink-secondary">
-            {paused ?? t("downloadingBody", { size: megabytes(model.sizeBytes) })}
+            {paused ?? t(isWindows ? "downloadingBodyWindows" : "downloadingBody", { size: megabytes(model.sizeBytes) })}
           </p>
           <div className="mt-2 flex items-center gap-2.5">
             <div

@@ -1,6 +1,6 @@
 //! Which downloadable transcription model is the default on this Mac (or
-//! recommended on a Windows PC), which others Settings → Transcription
-//! lists, and when a finished download becomes the engine. Pure std, no Tauri, so it is tested anywhere:
+//! on a Windows PC), which others Settings → Transcription lists, and when
+//! a finished download becomes the engine. Pure std, no Tauri, so it is tested anywhere:
 //! `rustc --edition 2021 --test transcription_choice.rs`.
 //!
 //! The default model follows the hardware, not the Mac's language.
@@ -31,21 +31,26 @@
 //! word error rate, so it is the default where the Neural Engine cannot run.
 //!
 //! Windows ([`recommended_windows`], [`listed_windows`]) follows the PC's
-//! language, not the hardware, and nothing downloads by itself there. No
-//! Neural Engine and no whisper.cpp in the build leaves the sherpa-onnx
-//! models on the CPU: `english-words` (Parakeet 110M transducer, 108 MB) on
-//! an English PC, `multilingual` (Whisper base, about 161 MB) otherwise.
-//! Why not a bigger model: Dictate pastes only after the model has run over
-//! the whole hold, on the CPU of what may be a two-core laptop. Parakeet 110M int8 runs
-//! about 25 to 50 times faster than real time on one desktop core (Clipy's
-//! server measured 0.02 to 0.04 real-time factor), so even a laptop at a
-//! quarter of that turns a 10 s dictation into words in well under a
-//! second or two. Parakeet 0.6B is about five times the compute and 600 MB,
-//! which would make every dictation wait seconds on such a machine for 2
-//! points of word error rate (7.1% against 9.0 to 9.3% in the benchmark
-//! below), and the 110M transducer is the one that listens for dictionary
-//! words. Whisper base is the only multilingual model that stays fast on
-//! the CPU; Whisper small would be about four times slower without a GPU.
+//! language, and has no Neural Engine and no whisper.cpp, so it runs the
+//! sherpa-onnx models on the CPU. Since 2026-11-30 (owner) the default on an
+//! English PC is Parakeet TDT 0.6B v2 (`parakeet-en`, 482 MB), the model with
+//! the lowest word error rate in the benchmark below, and it downloads by
+//! itself like the Mac's. A PC in another language keeps Whisper base
+//! (`multilingual`, about 161 MB): v2 is English only, and switching such a
+//! PC from Clipy's multilingual server transcript to an English model would
+//! garble every take. Settings lists the default first, marked Recommended,
+//! then the other CPU models: Parakeet English, the Parakeet 110M transducer
+//! `english-words` (the light option, about five times less compute) and
+//! Whisper base. Parakeet v3 and Ultra are not offered on Windows: v3's
+//! sherpa-onnx int8 export dropped sentences on long audio, and Ultra exists
+//! only as a Core ML build. Whisper small needs whisper.cpp, which the
+//! Windows build does not carry.
+//!
+//! Speed on the CPU, measured 2026-11-30 on a 4-core x86 box: v2 int8 runs at
+//! about 0.13 times real time on 2 threads (a 10 s dictation in about 1.3 s)
+//! and 0.09 on 4; the 110M models are 25 to 50 times faster than real time on
+//! one desktop core. On a slow two-core laptop v2 can make a dictation wait a
+//! few seconds, which is what `english-words` in the picker is for.
 
 pub const PARAKEET_ANE_EN: &str = "parakeet-ane-en";
 pub const PARAKEET_ANE_MULTILINGUAL: &str = "parakeet-ane-multilingual";
@@ -54,6 +59,8 @@ pub const ENGLISH_FAST: &str = "english-fast";
 pub const ENGLISH_WORDS: &str = "english-words";
 pub const MULTILINGUAL: &str = "multilingual";
 pub const WHISPER_SMALL: &str = "whisper-small";
+/// Parakeet TDT 0.6B v2 on the CPU (sherpa-onnx), the Windows default.
+pub const PARAKEET_EN: &str = "parakeet-en";
 
 /// What this build, on this Mac, can run.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -110,17 +117,21 @@ pub fn is_english(language: Option<&str>) -> bool {
 }
 
 /// The model Windows Settings recommends for the PC's locale (`None` when
-/// unreadable, read as English): the Parakeet 110M transducer on an English
-/// PC, Whisper base otherwise. Windows runs the sherpa-onnx models on the
-/// CPU only, and never downloads one by itself.
+/// unreadable, read as English), the one that downloads by itself there:
+/// Parakeet English (0.6B v2) on an English PC, Whisper base otherwise.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn recommended_windows(language: Option<&str>) -> &'static str {
     if is_english(language) {
-        ENGLISH_WORDS
+        PARAKEET_EN
     } else {
         MULTILINGUAL
     }
 }
+
+/// The CPU models Windows Settings offers, in order, the default included
+/// (`list` drops the repeat).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const WINDOWS_MODELS: [&str; 3] = [PARAKEET_EN, ENGLISH_WORDS, MULTILINGUAL];
 
 /// The models Settings offers besides the default, in order: Parakeet
 /// English, Parakeet in 25 languages and Parakeet Ultra where the Neural
@@ -159,11 +170,11 @@ pub fn listed(engines: Engines, in_use: Option<&str>) -> Vec<String> {
 }
 
 /// Windows Settings' rows: the model recommended for the PC's language,
-/// then the model in use when it is another one. No other models are
-/// offered there.
+/// then the other CPU models (Parakeet English, the 110M word-list model,
+/// Whisper base), then the model in use when it is none of those.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn listed_windows(language: Option<&str>, in_use: Option<&str>) -> Vec<String> {
-    list(Some(recommended_windows(language)), &[], in_use)
+    list(Some(recommended_windows(language)), &WINDOWS_MODELS, in_use)
 }
 
 fn list(default_model: Option<&str>, others: &[&str], in_use: Option<&str>) -> Vec<String> {
@@ -290,10 +301,10 @@ mod tests {
     }
 
     #[test]
-    fn windows_recommends_the_cpu_models_by_language() {
-        assert_eq!(recommended_windows(Some("en-US")), ENGLISH_WORDS);
-        assert_eq!(recommended_windows(None), ENGLISH_WORDS);
-        // No Neural Engine: v3's languages and the rest go to Whisper base.
+    fn windows_recommends_parakeet_english_on_an_english_pc() {
+        assert_eq!(recommended_windows(Some("en-US")), PARAKEET_EN);
+        assert_eq!(recommended_windows(None), PARAKEET_EN);
+        // v2 is English only: other languages keep Whisper base.
         assert_eq!(recommended_windows(Some("de-DE")), MULTILINGUAL);
         assert_eq!(recommended_windows(Some("hi-IN")), MULTILINGUAL);
     }
@@ -312,17 +323,32 @@ mod tests {
     }
 
     #[test]
-    fn windows_lists_its_recommendation_then_the_model_in_use() {
-        assert_eq!(listed_windows(Some("en-US"), None), [ENGLISH_WORDS]);
-        assert_eq!(listed_windows(Some("fr-FR"), None), [MULTILINGUAL]);
+    fn windows_lists_its_recommendation_then_the_other_cpu_models() {
         assert_eq!(
-            listed_windows(Some("en-US"), Some(MULTILINGUAL)),
-            [ENGLISH_WORDS, MULTILINGUAL]
+            listed_windows(Some("en-US"), None),
+            [PARAKEET_EN, ENGLISH_WORDS, MULTILINGUAL]
         );
+        assert_eq!(
+            listed_windows(Some("fr-FR"), None),
+            [MULTILINGUAL, PARAKEET_EN, ENGLISH_WORDS]
+        );
+        // A model already in use is never listed twice.
         assert_eq!(
             listed_windows(Some("en-US"), Some(ENGLISH_WORDS)),
-            [ENGLISH_WORDS]
+            [PARAKEET_EN, ENGLISH_WORDS, MULTILINGUAL]
         );
+        // An earlier choice no longer offered stays listed, last.
+        assert_eq!(
+            listed_windows(Some("en-US"), Some(ENGLISH_FAST)),
+            [PARAKEET_EN, ENGLISH_WORDS, MULTILINGUAL, ENGLISH_FAST]
+        );
+        // Never v3, Ultra or Whisper small on Windows.
+        for model in listed_windows(Some("en-US"), None) {
+            assert!(
+                ![PARAKEET_ANE_MULTILINGUAL, PARAKEET_ANE_ULTRA, WHISPER_SMALL]
+                    .contains(&model.as_str())
+            );
+        }
     }
 
     #[test]
@@ -375,6 +401,7 @@ mod tests {
         assert_eq!(scope(PARAKEET_ANE_EN), "english");
         assert_eq!(scope(ENGLISH_WORDS), "english");
         assert_eq!(scope(ENGLISH_FAST), "english");
+        assert_eq!(scope(PARAKEET_EN), "english");
         assert_eq!(scope(PARAKEET_ANE_MULTILINGUAL), "languages25");
         assert_eq!(scope(PARAKEET_ANE_ULTRA), "languages25");
         assert_eq!(scope(WHISPER_SMALL), "languages99");

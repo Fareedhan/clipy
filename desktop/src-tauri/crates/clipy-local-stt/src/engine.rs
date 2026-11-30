@@ -93,7 +93,8 @@ mod real {
     }
 
     impl Recognizer {
-        /// `words` is the dictionary to prefer; only `EnglishWords` uses it.
+        /// `words` is the dictionary to prefer; only the transducers
+        /// (`EnglishWords`, `ParakeetEn`) use it.
         pub fn new(
             model: LocalModelId,
             dir: &Path,
@@ -134,7 +135,7 @@ mod real {
                     cfg.model_config.nemo_ctc.model =
                         cstr(&path_of("model.int8.onnx")?, &mut keep)?;
                 }
-                LocalModelId::EnglishWords => {
+                LocalModelId::EnglishWords | LocalModelId::ParakeetEn => {
                     cfg.model_config.transducer.encoder =
                         cstr(&path_of("encoder.int8.onnx")?, &mut keep)?;
                     cfg.model_config.transducer.decoder =

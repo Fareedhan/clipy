@@ -3144,9 +3144,9 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
         )}
 
         {/* The default transcription model downloading by itself:
-            progress and Cancel, then one "now uses" note. Mac,
-            official app, idle only. */}
-        {!LOCAL_EDITION && isMacOS && phase === "idle" && captureSetupComplete && !gated && !startingRecording && activePanel === null && (
+            progress and Cancel, then one "now uses" note. Mac and
+            Windows, official app, idle only. */}
+        {!LOCAL_EDITION && (isMacOS || isWindows) && phase === "idle" && captureSetupComplete && !gated && !startingRecording && activePanel === null && (
           <ModelDownloadNotice onError={setError} onLayoutChange={scheduleFit} />
         )}
 

@@ -1,5 +1,6 @@
-//! Which engine writes a local Mac transcript: Apple Speech (built in, the
-//! default) or an open-source model the user downloaded, run on this Mac.
+//! Which engine writes a local transcript: on the Mac Apple Speech (built
+//! in) or an open-source model run on this Mac, on Windows Clipy's server or
+//! an open-source model run on the PC.
 //! Settings → Transcription.
 //!
 //! Default model by hardware (`transcription_choice`):
@@ -27,11 +28,13 @@
 //! unreachable there). The built-in choice, stored as `apple` for both,
 //! means Clipy's server transcript after a Local take on Windows; Dictate
 //! needs a downloaded model there, since Windows has no on-device engine of
-//! its own worth using. Nothing downloads by itself on Windows (the
-//! scheduler never starts, `auto_supported`): Settings lists the model
-//! recommended for the PC's language (`transcription_choice`) and the model
-//! in use, each with Download and Delete (Remove without the Mac's
-//! automatic-download bookkeeping).
+//! its own worth using. Since 2026-11-30 the default downloads by itself on
+//! Windows too: Parakeet English (TDT 0.6B v2, `parakeet-en`) on an English
+//! PC, Whisper base otherwise (`transcription_choice`). Settings lists it
+//! first, then Parakeet English, the Parakeet 110M `english-words` (the
+//! light option) and Whisper base, each with Download and Delete; Delete of
+//! the default is remembered like the Mac's Remove model. There is no setup
+//! step for it on Windows: the download starts about 90 s after launch.
 //!
 //! Apple Speech still runs live during every take. When a model is chosen,
 //! the sealed recording's audio is transcribed again with it after Stop and
@@ -225,13 +228,13 @@ pub fn dismiss_model_auto_download_notice(app: AppHandle) -> AutoDownloadDto {
 }
 
 /// Starts the background scheduler for the default model's automatic
-/// download (official app on macOS only; a no-op elsewhere).
+/// download (official app on macOS and Windows; a no-op elsewhere).
 pub(crate) fn spawn_auto_download(app: AppHandle) {
     imp::spawn_auto(app);
 }
 
-/// Delete in Windows Settings: Remove model, one click, without the Mac's
-/// automatic-download bookkeeping (nothing downloads by itself there).
+/// Delete in Windows Settings: Remove model in one click. Deleting the
+/// default model is remembered, so it never downloads by itself again.
 #[tauri::command]
 pub fn delete_transcription_model(
     app: AppHandle,
@@ -509,8 +512,8 @@ mod imp {
     }
 
     /// The model Windows Settings recommends, by the PC's language
-    /// (`transcription_choice::recommended_windows`). Never downloaded by
-    /// itself.
+    /// (`transcription_choice::recommended_windows`), the one that downloads
+    /// by itself there.
     #[cfg(target_os = "windows")]
     fn recommended_model() -> Option<ChosenModel> {
         let language = crate::local::system_language();
@@ -800,9 +803,11 @@ mod imp {
         Ok(job)
     }
 
-    /// The automatic download runs at utility QoS on macOS, below anything
-    /// the user is doing: the network transfer, sherpa-onnx's unpacking and
-    /// Core ML's compile (the Swift side runs its task at the caller's QoS).
+    /// The automatic download runs below anything the user is doing: at
+    /// utility QoS on macOS (the network transfer, sherpa-onnx's unpacking
+    /// and Core ML's compile; the Swift side runs its task at the caller's
+    /// QoS), in background mode on Windows (CPU and I/O priority both drop,
+    /// as for Local processing in `local::native_windows`).
     fn lower_thread_priority() {
         #[cfg(target_os = "macos")]
         // SAFETY: Category 8 — FFI contract. Changes only the calling
@@ -810,6 +815,17 @@ mod imp {
         // works at the default QoS).
         unsafe {
             libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+        }
+        #[cfg(target_os = "windows")]
+        // SAFETY: Category 8 — FFI contract. The pseudo-handle names this
+        // thread and needs no release; background mode may only be set on
+        // the calling thread, which is this download's own thread. The
+        // result is ignored (the download still works at normal priority).
+        unsafe {
+            use windows::Win32::System::Threading::{
+                GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+            };
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
         }
     }
 
@@ -1008,7 +1024,7 @@ mod imp {
             ENGINE_CHOICES.fetch_add(1, Ordering::SeqCst);
             store_engine(app, APPLE)?;
         }
-        // Only where it could ever start by itself (not Windows).
+        // Only where it could ever start by itself (not Clipy Local).
         if removal.decline && auto_supported() {
             update_record(app, |record| {
                 record.declined = true;
@@ -1022,7 +1038,7 @@ mod imp {
     // ─── Automatic download of the default model ────────────────────────
 
     /// Whether the default model downloads by itself here: the official app
-    /// on a platform in `model_auto_download::PLATFORMS` (macOS for now).
+    /// on a platform in `model_auto_download::PLATFORMS` (macOS, Windows).
     /// Elsewhere the code below compiles but never starts, and the status
     /// reads unsupported, so setup and the recorder show nothing.
     fn auto_supported() -> bool {
@@ -1134,11 +1150,15 @@ mod imp {
         }
     }
 
-    /// Free space on the volume of the user's Library, where both model
-    /// folders live.
+    /// Free space on the volume the models go to: the user's Library on
+    /// macOS (both model folders), `%LOCALAPPDATA%` on Windows (where
+    /// `clipy_local_stt::default_model_dir` puts them).
     fn free_bytes() -> Option<u64> {
-        let home = std::env::var_os("HOME")?;
-        fs2::available_space(std::path::Path::new(&home)).ok()
+        #[cfg(target_os = "windows")]
+        let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty())?;
+        #[cfg(not(target_os = "windows"))]
+        let base = std::env::var_os("HOME")?;
+        fs2::available_space(std::path::Path::new(&base)).ok()
     }
 
     /// An engine stored by the user's own choice (Apple included). The

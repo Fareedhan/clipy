@@ -165,8 +165,9 @@ export function TranscriptionSettings({ heading }: { heading?: string } = {}) {
               size: megabytes(isWindows ? model.sizeBytes : (model.diskBytes ?? model.sizeBytes)),
             })
           : t("model.size", { size: megabytes(model.sizeBytes) });
-    // Windows keeps its own row: the status alone, and one-click Delete.
-    const subtitle = scope && !downloading && !extra && !isWindows ? `${scope} · ${status}` : status;
+    // Windows keeps one-click Delete and the engine menu, and shows each
+    // model's languages like the Mac now that it lists several.
+    const subtitle = scope && !downloading && !extra ? `${scope} · ${status}` : status;
     let trailing: ReactNode = null;
     if (downloading) {
       trailing = (

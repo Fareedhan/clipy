@@ -490,7 +490,7 @@ pub fn run() {
             }
             agent_bridge::spawn(app.handle().clone());
             // The default transcription model downloads by itself once,
-            // in the background. Official app on macOS.
+            // in the background. Official app on macOS and Windows.
             transcription_models::spawn_auto_download(app.handle().clone());
 
             // Before the tray: its first menu is built in the saved language.

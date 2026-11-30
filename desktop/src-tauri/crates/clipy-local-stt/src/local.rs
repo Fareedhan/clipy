@@ -32,13 +32,22 @@ pub const LOCAL_ENGINE_AVAILABLE: bool = cfg!(feature = "local");
 /// Whether this build carries whisper.cpp for `whisper-small` (the `whisper` feature).
 pub const WHISPER_ENGINE_AVAILABLE: bool = cfg!(feature = "whisper");
 
-/// Piece sizes per model. Parakeet aborts on input much past 3 minutes, so a
-/// piece is never longer than 180 s (about 130 s preferred, cut in a silence,
-/// with 2.5 s of overlap so a word at a seam is whole in one piece). Whisper
-/// reads at most 30 s, so pieces stay under 28 s with no overlap (it gives no
-/// word times to de-duplicate with).
+/// Piece sizes per model. Parakeet 110M aborts on input much past 3 minutes,
+/// so a piece is never longer than 180 s (about 130 s preferred, cut in a
+/// silence, with 2.5 s of overlap so a word at a seam is whole in one piece).
+/// Parakeet 0.6B v2 silently drops words on long pieces (130 s pieces lost a
+/// quarter of a 5-minute reading on 2026-11-30, 20 to 60 s pieces lost
+/// nothing), so its pieces stay at 30 s or less, with the same overlap.
+/// Whisper reads at most 30 s, so pieces stay under 28 s with no overlap (it
+/// gives no word times to de-duplicate with).
 pub fn chunking_for(model: LocalModelId) -> ChunkPlanOptions {
     match model {
+        LocalModelId::ParakeetEn => ChunkPlanOptions {
+            target_sec: 25.0,
+            max_sec: 30.0,
+            overlap_sec: 2.5,
+            min_sec: 8.0,
+        },
         LocalModelId::EnglishFast | LocalModelId::EnglishWords => ChunkPlanOptions {
             target_sec: 130.0,
             max_sec: 180.0,
@@ -420,7 +429,9 @@ pub(crate) fn transcribe_pieces(
     progress(1.0);
 
     let language = match model {
-        LocalModelId::EnglishFast | LocalModelId::EnglishWords => Some("en".to_string()),
+        LocalModelId::EnglishFast | LocalModelId::EnglishWords | LocalModelId::ParakeetEn => {
+            Some("en".to_string())
+        }
         LocalModelId::Multilingual | LocalModelId::WhisperSmall => {
             let mut v: Vec<(String, usize)> = langs.into_iter().collect();
             v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -452,6 +463,21 @@ mod tests {
     use super::*;
     use crate::audio::SAMPLE_RATE;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn parakeet_en_pieces_never_pass_30_seconds() {
+        let opts = chunking_for(LocalModelId::ParakeetEn);
+        // Five minutes with no silence at all: every cut is a hard cut.
+        let plan = crate::chunking::plan_chunks(&[], 300.0, &opts);
+        assert!(plan.len() >= 10);
+        for piece in &plan {
+            assert!(piece.extract_dur_sec <= 30.0 + 1e-9, "{piece:?}");
+        }
+        let last = plan.last().unwrap();
+        assert!(last.extract_start_sec + last.extract_dur_sec >= 300.0 - 1e-6);
+        // The 110M models keep their long pieces.
+        assert_eq!(chunking_for(LocalModelId::EnglishWords).max_sec, 180.0);
+    }
 
     /// Speech-like noise (loud) with quiet gaps at the given seconds.
     fn recording(total_sec: f64, quiet: &[(f64, f64)]) -> Vec<f32> {
