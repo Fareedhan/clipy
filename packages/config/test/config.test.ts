@@ -699,3 +699,23 @@ describe("UTF-8 BOM config files", () => {
     );
   });
 });
+
+describe("config saved by a newer version", () => {
+  it("loadConfig throws a clear ConfigError when the file has version: 2", () => {
+    writeConfig({ version: 2, model: { preset: "openai", apiKey: "sk-secret-123" } });
+    const error = errorOf(() => loadConfig(env));
+    expect(error.message).toContain(file);
+    expect(error.message).toMatch(/newer version of Clipy Local/);
+    expect(error.message).toMatch(/Update Clipy Local/);
+    expect(error.message).not.toContain("sk-secret-123");
+  });
+
+  it("saveConfig throws a clear ConfigError and leaves the file unchanged when it has version: 2", () => {
+    writeConfig({ version: 2, model: { preset: "openai", apiKey: "sk-secret-123" } });
+    const before = readFileSync(file, "utf8");
+    const error = errorOf(() => saveConfig({ transcription: { kind: "none" } }, env));
+    expect(error.message).toContain(file);
+    expect(error.message).toMatch(/newer version of Clipy Local/);
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+});
