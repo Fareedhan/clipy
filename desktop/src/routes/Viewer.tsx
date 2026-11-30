@@ -19,6 +19,7 @@ import {
 } from "../lib/viewerShortcuts";
 import {
   onLocalRecordingRenamed,
+  onLocalRecordingProgress,
   readLocalRecording,
   renameLocalRecording,
   revealLocalRecordingFile,
@@ -151,6 +152,7 @@ export default function Viewer() {
 
   useEffect(() => {
     let disposed = false;
+    let timer: number | undefined;
     setRenaming(false);
     setRenameError(null);
     const load = () => {
@@ -159,14 +161,16 @@ export default function Viewer() {
           if (disposed) return;
           setRecording(value);
           setError(null);
-          if (value.stage !== "ready" && value.stage !== "failed") window.setTimeout(load, 3000);
+          // One poll at a time: a progress event can call load while a poll is pending.
+          window.clearTimeout(timer);
+          if (value.stage !== "ready" && value.stage !== "failed") timer = window.setTimeout(load, 3000);
         })
         .catch((err) => {
           if (!disposed) setError(String(err));
         });
     };
     load();
-    let unlisten: (() => void) | undefined;
+    let unlistenRenamed: (() => void) | undefined;
     void onLocalRecordingRenamed((payload) => {
       if (!disposed && payload.id === id) {
         setRecording((prev) => (prev ? { ...prev, title: payload.title } : prev));
@@ -174,12 +178,19 @@ export default function Viewer() {
     })
       .then((fn) => {
         if (disposed) fn();
-        else unlisten = fn;
+        else unlistenRenamed = fn;
       })
       .catch(() => {});
+    // Polling stops at "ready" or "failed", and reopening this recording only
+    // focuses this window, so a Retry would otherwise never reach it.
+    const unlistenProgress = onLocalRecordingProgress((status) => {
+      if (!disposed && status.id === id) load();
+    });
     return () => {
       disposed = true;
-      unlisten?.();
+      window.clearTimeout(timer);
+      unlistenRenamed?.();
+      void unlistenProgress.then((stop) => stop()).catch(() => {});
     };
   }, [id]);
 
