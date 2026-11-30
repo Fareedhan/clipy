@@ -242,7 +242,10 @@
         "button": "Download",
         "buttonLabel": "Download {label}",
         "started": "Downloading {label}",
-        "milestone": "Downloading {label}, {percent, number, percent}"
+        "milestone": "Downloading {label}, {percent, number, percent}",
+        "cancel": "Cancel",
+        "cancelLabel": "Cancel the {label} download",
+        "cancelling": "Cancelling…"
       },
       "privacyNoticeMac": "With no model provider and Apple Speech, nothing leaves this {device}. A model provider receives the transcript text, click labels and a bounded sample of pointer and key events. A transcription key sends the audio to that provider.",
       "privacyNoticeWindows": "With no model provider and a downloaded transcription model, nothing leaves this {device}. A model provider receives the transcript text, click labels and a bounded sample of pointer and key events. A transcription key sends the audio to that provider.",
