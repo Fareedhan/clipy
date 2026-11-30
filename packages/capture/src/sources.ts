@@ -85,16 +85,57 @@ export function parseWindowGeometry(text: string): (Rect & { viewable: boolean }
   return { x, y, width, height, viewable: /Map State:\s+IsViewable/.test(text) };
 }
 
+const XPROP_ESCAPES: Readonly<Record<string, number>> = { n: 0x0a, t: 0x09, r: 0x0d, b: 0x08, f: 0x0c, v: 0x0b, a: 0x07 };
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+const textBytes = new TextEncoder();
+
+/**
+ * A string as xprop prints it between quotes, decoded. xprop puts a
+ * backslash before `"` and `\`, writes control characters as C escapes
+ * (`\n`, `\t`), and writes every other byte it will not print as three octal
+ * digits. Outside a UTF-8 locale (LANG unset, as in Docker, CI and systemd
+ * services) that is every byte of a non-ASCII character: `café` comes out as
+ * `caf\303\251`. The bytes are put back together and read as UTF-8, or as
+ * Latin-1 (the encoding of a STRING property) when they are not valid UTF-8.
+ */
+export function decodeXpropString(value: string): string {
+  const bytes: number[] = [];
+  const chars = [...value];
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (ch === "\\" && i + 1 < chars.length) {
+      const octal = /^[0-3][0-7]{2}/.exec(chars.slice(i + 1, i + 4).join(""));
+      if (octal) {
+        bytes.push(parseInt(octal[0], 8));
+        i += 3;
+        continue;
+      }
+      const next = chars[++i];
+      const control = XPROP_ESCAPES[next];
+      if (control !== undefined) bytes.push(control);
+      else bytes.push(...textBytes.encode(next));
+      continue;
+    }
+    bytes.push(...textBytes.encode(ch));
+  }
+  const buf = Uint8Array.from(bytes);
+  try {
+    return utf8.decode(buf);
+  } catch {
+    return Buffer.from(buf).toString("latin1");
+  }
+}
+
 /** `xprop -id <id> _NET_WM_NAME WM_NAME WM_CLASS`: title and owning app. */
 export function parseWindowProps(text: string): { title: string; app: string } {
   const quoted = (re: RegExp) => {
     const m = re.exec(text);
-    return m ? m[1].replace(/\\(["\\])/g, "$1") : "";
+    return m ? decodeXpropString(m[1]) : "";
   };
   // Anchored: an unanchored WM_NAME also matches inside _NET_WM_NAME and re-reads an empty one.
   const title = quoted(/^_NET_WM_NAME\([^)]*\) = "((?:[^"\\]|\\.)*)"/m) || quoted(/^WM_NAME\([^)]*\) = "((?:[^"\\]|\\.)*)"/m);
   const cls = /WM_CLASS\([^)]*\) = "((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"/.exec(text);
-  return { title, app: cls ? cls[2] : "" };
+  return { title, app: cls ? decodeXpropString(cls[2]) : "" };
 }
 
 /** The X display's monitors, or the whole screen as one display. */
