@@ -2476,8 +2476,11 @@ fn scan_local_recordings(
         }
         row.kept = dir.join("keep").exists();
         row.expires_at_ms = (!row.kept && retention_days != RETENTION_NEVER).then(|| {
-            row.updated_at_ms
-                .saturating_add(u64::from(retention_days) * DAY_MS)
+            clipy_local_edition::retention::expires_at_ms(
+                &dir,
+                row.updated_at_ms,
+                u64::from(retention_days) * DAY_MS,
+            )
         });
         row.title = normalized_title(&dir);
         // Never expire while a recording is processing: the busy folder is not
@@ -2581,15 +2584,8 @@ pub fn set_local_recording_kept(app: AppHandle, id: String, kept: bool) -> Resul
     if !dir.is_dir() {
         return Err(format!("That recording is no longer on this {DEVICE}"));
     }
-    let marker = dir.join("keep");
-    if kept {
-        std::fs::write(&marker, b"keep").map_err(|e| e.to_string())
-    } else {
-        match std::fs::remove_file(&marker) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
-            _ => Ok(()),
-        }
-    }
+    let now = now_ms().map_err(|e| e.to_string())?;
+    clipy_local_edition::retention::set_kept(&dir, kept, now).map_err(|e| e.to_string())
 }
 
 fn is_recording_processing<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> bool {
@@ -3866,6 +3862,23 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert_eq!(read_retention_days(&path), RETENTION_NEVER);
+    }
+
+    #[test]
+    fn listing_gives_an_old_recording_a_new_period_after_it_stops_being_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let retention_ms = u64::from(DEFAULT_RETENTION_DAYS) * DAY_MS;
+        let now = retention_ms * 4;
+        let dir = ready_recording(
+            root.path(),
+            "66666666-6666-4666-8666-666666666666",
+            now - retention_ms * 3,
+        );
+        clipy_local_edition::retention::set_kept(&dir, true, now).unwrap();
+        clipy_local_edition::retention::set_kept(&dir, false, now).unwrap();
+        let never = |_: &Path| -> Result<()> { panic!("must not trash it yet") };
+        let rows = scan_local_recordings(root.path(), false, now + 2_000, DEFAULT_RETENTION_DAYS, &never).unwrap();
+        assert_eq!(rows[0].expires_at_ms, Some(now + retention_ms));
     }
 
     #[test]
