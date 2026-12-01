@@ -3,6 +3,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { ClipyWordmark } from "../components/ClipyWordmark";
+import { MeetingPanel, useMeeting } from "../components/MeetingPanel";
 import { Icon } from "../components/recorder/ui";
 import { followSystemLook } from "../lib/recorderLook";
 import { isWindows } from "../lib/platform";
@@ -107,6 +108,14 @@ export default function Viewer() {
   const [renameDraft, setRenameDraft] = useState("");
   const [savingRename, setSavingRename] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
+  // A meeting recording opens on its notes; the moments and the plain
+  // transcript stay one tab away.
+  const loadedMeeting = useMeeting(id);
+  const [meetingOverride, setMeetingOverride] = useState<typeof loadedMeeting>(undefined);
+  const meeting = meetingOverride ?? loadedMeeting;
+  const [tab, setTab] = useState<"meeting" | "recording" | null>(null);
+  useEffect(() => setMeetingOverride(undefined), [loadedMeeting]);
+  const shownTab = tab ?? (meeting ? "meeting" : "recording");
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const transcriptContainerRef = useRef<HTMLDivElement | null>(null);
   const lineButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
@@ -593,6 +602,28 @@ export default function Viewer() {
           }}
           className="flex w-[380px] shrink-0 flex-col overflow-y-auto border-l border-subtle"
         >
+          {meeting && (
+            <div role="tablist" className="sticky top-0 z-10 flex gap-1 border-b border-subtle bg-sheet-bg px-5 py-2">
+              {(["meeting", "recording"] as const).map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  role="tab"
+                  aria-selected={shownTab === name}
+                  onClick={() => setTab(name)}
+                  className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
+                    shownTab === name ? "bg-sheet-link-soft text-sheet-link" : "text-ink-secondary hover:bg-row"
+                  }`}
+                >
+                  {name === "meeting" ? t("meeting.tab") : t("meeting.recordingTab")}
+                </button>
+              ))}
+            </div>
+          )}
+          {meeting && shownTab === "meeting" ? (
+            <MeetingPanel id={id} dto={meeting} position={position} seek={seek} onChange={(next) => setMeetingOverride(next)} />
+          ) : (
+          <>
           {recording.frames.length > 0 && (
             <div className="border-b border-subtle px-5 py-4">
               <h2 className="pb-3 text-[13px] font-bold uppercase tracking-wide text-ink-secondary">{t("keyMoments")}</h2>
@@ -727,6 +758,8 @@ export default function Viewer() {
               </>
             )}
           </div>
+          </>
+          )}
         </aside>
       </div>
     </main>
