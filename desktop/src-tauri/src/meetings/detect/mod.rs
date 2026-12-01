@@ -119,18 +119,23 @@ pub(crate) fn spawn(app: AppHandle) {
             let clients = mic_clients();
             let refs: Vec<&str> = clients.iter().map(String::as_str).collect();
             let recording = is_recording(&app);
-            let event = {
+            let (event, cleared_offer) = {
                 let mut s = state().lock();
                 let event = s.detector.observe(now_ms(), &refs, recording);
                 s.current = s.detector.current();
+                let mut cleared = false;
                 if s.offer
                     .as_ref()
                     .is_some_and(|(_, at)| at.elapsed() >= OFFER_FOR || recording)
                 {
                     s.offer = None;
+                    cleared = true;
                 }
-                event
+                (event, cleared)
             };
+            if cleared_offer {
+                let _ = app.emit(EVENT_MEETING_OFFER, None::<OfferDto>);
+            }
             match event {
                 Some(Event::Started(call)) => offer(&app, call),
                 Some(Event::Ended(call)) => ended(&app, call),
