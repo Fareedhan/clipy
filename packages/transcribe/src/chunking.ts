@@ -74,21 +74,35 @@ export interface ChunkPlan {
   hardCut: boolean;
 }
 
+// Bound memory even when a tiny positive target would produce millions of
+// pieces. At the default 24 s / 130 s targets this allows multi-day recordings.
+export const MAX_CHUNK_PIECES = 10_000;
+
 /**
  * Plan pieces no longer than `maxSec`, cut at silence midpoints near
  * `targetSec`. A recording that fits in one piece is one piece. Every piece's
- * extract length is at most `maxSec`.
+ * extract length is at most `maxSec`. Invalid settings, cuts that cannot
+ * advance, and plans exceeding MAX_CHUNK_PIECES throw instead of truncating.
  */
 export function planChunks(silences: SilenceSpan[], totalSec: number, opts: ChunkPlanOptions): ChunkPlan[] {
   const { targetSec, overlapSec, maxSec } = opts;
-  if (!(totalSec > 0)) return [];
-  if (totalSec <= maxSec) {
-    return [{ index: 0, extractStartSec: 0, extractDurSec: totalSec, keepStartSec: -Infinity, keepEndSec: Infinity, hardCut: false }];
+  if (!Number.isFinite(totalSec) || totalSec < 0) {
+    throw new Error("chunk totalSec must be a non-negative finite number");
   }
-  // A non-positive target would choose the current position as every next
-  // cut, so the planning loop below would never make progress.
   if (!(targetSec > 0) || !Number.isFinite(targetSec)) {
     throw new Error("chunk target must be a positive finite number");
+  }
+  if (!(maxSec > 0) || !Number.isFinite(maxSec)) {
+    throw new Error("chunk maxSec must be a positive finite number");
+  }
+  for (const [name, value] of [["overlapSec", overlapSec], ["minSec", opts.minSec]] as const) {
+    if (!Number.isFinite(value) || value < 0) {
+      throw new Error(`chunk ${name} must be a non-negative finite number`);
+    }
+  }
+  if (totalSec === 0) return [];
+  if (totalSec <= maxSec) {
+    return [{ index: 0, extractStartSec: 0, extractDurSec: totalSec, keepStartSec: -Infinity, keepEndSec: Infinity, hardCut: false }];
   }
   // An inner piece carries overlap on both sides, the first and last on one.
   const innerCore = maxSec - 2 * overlapSec;
@@ -105,6 +119,10 @@ export function planChunks(silences: SilenceSpan[], totalSec: number, opts: Chun
   for (;;) {
     const remaining = totalSec - pos;
     if (pos > 0 && remaining + overlapSec <= maxSec) break; // the rest is the last piece
+    // N cuts create N + 1 pieces, including the final remainder.
+    if (cuts.length >= MAX_CHUNK_PIECES - 1) {
+      throw new Error(`chunk plan exceeds ${MAX_CHUNK_PIECES} pieces; increase targetSec or split the recording`);
+    }
     const coreLimit = pos === 0 ? maxSec - overlapSec : innerCore;
     const minSec = Math.min(opts.minSec, coreLimit / 2);
     const lo = pos + minSec;
@@ -123,15 +141,20 @@ export function planChunks(silences: SilenceSpan[], totalSec: number, opts: Chun
     }
     let best: number | null = null;
     const before = mids[left - 1];
-    if (before !== undefined && before >= lo && before <= hi) best = before;
+    if (before !== undefined && before > pos && before >= lo && before <= hi) best = before;
     const after = mids[left];
     if (
       after !== undefined &&
+      after > pos &&
       after >= lo &&
       after <= hi &&
       (best === null || Math.abs(after - target) < Math.abs(best - target))
     ) best = after;
     const at = best ?? target;
+    // Even a positive target can round back to pos at large timestamps.
+    if (!Number.isFinite(at) || at <= pos) {
+      throw new Error("chunk settings cannot advance the cut; increase targetSec");
+    }
     cuts.push({ at, hard: best === null });
     pos = at;
   }

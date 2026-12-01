@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_CHUNK_PIECES,
   groupTokensIntoSegments,
   groupWordsForLanguage,
   groupWordsIntoSegments,
@@ -19,6 +20,8 @@ import { LOCAL_CHUNKING } from "../src/local.js";
 function assertTiles(plan: ChunkPlan[], total: number, maxSec: number) {
   expect(plan.length).toBeGreaterThan(0);
   for (const p of plan) {
+    expect(p.extractDurSec).toBeGreaterThan(0);
+    expect(p.keepEndSec).toBeGreaterThan(p.keepStartSec);
     expect(p.extractDurSec).toBeLessThanOrEqual(maxSec + 1e-9);
     expect(p.extractStartSec).toBeGreaterThanOrEqual(0);
     expect(p.extractStartSec + p.extractDurSec).toBeLessThanOrEqual(total + 1e-9);
@@ -127,6 +130,82 @@ describe("planChunks", () => {
   it("rejects a non-positive target instead of looping forever", () => {
     expect(() => planChunks([], 200, { ...parakeet, targetSec: 0 })).toThrow("chunk target must be a positive finite number");
     expect(() => planChunks([], 200, { ...parakeet, targetSec: -1 })).toThrow("chunk target must be a positive finite number");
+  });
+
+  it.each([0, -1, NaN, Infinity, -Infinity])("rejects invalid target %s even for a short recording", (targetSec) => {
+    expect(() => planChunks([], 1, { ...parakeet, targetSec })).toThrow("chunk target must be a positive finite number");
+  });
+
+  it.each([-1, NaN, Infinity, -Infinity])("rejects invalid recording duration %s", (totalSec) => {
+    expect(() => planChunks([], totalSec, parakeet)).toThrow("totalSec must be a non-negative finite number");
+  });
+
+  it.each([0, -1, NaN, Infinity, -Infinity])("rejects invalid maximum length %s", (maxSec) => {
+    expect(() => planChunks([], 400, { ...parakeet, maxSec })).toThrow("maxSec must be a positive finite number");
+  });
+
+  for (const field of ["overlapSec", "minSec"] as const) {
+    it.each([-1, NaN, Infinity, -Infinity])(`rejects invalid ${field} %s`, (value) => {
+      for (const totalSec of [1, 400]) {
+        expect(() => planChunks([], totalSec, { ...parakeet, [field]: value })).toThrow(`${field} must be a non-negative finite number`);
+      }
+    });
+  }
+
+  it("rejects overlap that leaves no room for an inner piece", () => {
+    for (const overlapSec of [90, 100]) {
+      expect(() => planChunks([], 400, { ...parakeet, overlapSec })).toThrow("chunk overlap leaves no room for audio");
+    }
+  });
+
+  it("moves past a previous silence when minimum spacing is zero", () => {
+    const plan = planChunks([{ startSec: 127, endSec: 129 }], 400, { ...parakeet, minSec: 0 });
+    assertTiles(plan, 400, parakeet.maxSec);
+    expect(plan.map((p) => p.keepEndSec)).toEqual([128, 258, Infinity]);
+    expect(plan[0].hardCut).toBe(false);
+    expect(plan[1].hardCut).toBe(true);
+  });
+
+  it("still chooses a later silence after excluding the previous cut", () => {
+    const plan = planChunks(
+      [{ startSec: 9, endSec: 11 }, { startSec: 9, endSec: 11 }, { startSec: 24, endSec: 26 }],
+      60,
+      { targetSec: 1, maxSec: 20, overlapSec: 0, minSec: 0 },
+    );
+    assertTiles(plan, 60, 20);
+    expect(plan[0].keepEndSec).toBe(10);
+    expect(plan[1].keepEndSec).toBe(25);
+    expect(plan[1].hardCut).toBe(false);
+  });
+
+  it("rejects tiny targets before they exhaust memory", () => {
+    expect(() => planChunks([], 3600, { ...parakeet, targetSec: 0.001 })).toThrow(`chunk plan exceeds ${MAX_CHUNK_PIECES} pieces`);
+  });
+
+  it("allows exactly the piece limit and rejects one more without returning a partial plan", () => {
+    const opts = { targetSec: 1, maxSec: 1, overlapSec: 0, minSec: 0 };
+    const plan = planChunks([], MAX_CHUNK_PIECES, opts);
+    expect(plan).toHaveLength(MAX_CHUNK_PIECES);
+    expect(plan[plan.length - 1]).toMatchObject({ extractStartSec: MAX_CHUNK_PIECES - 1, extractDurSec: 1, keepEndSec: Infinity });
+    expect(() => planChunks([], MAX_CHUNK_PIECES + 1, opts)).toThrow("chunk plan exceeds");
+  });
+
+  it("limits actual cuts rather than rejecting a tiny target that usable silences avoid", () => {
+    const plan = planChunks(
+      [{ startSec: 129, endSec: 131 }, { startSec: 259, endSec: 261 }],
+      400,
+      { ...parakeet, targetSec: 0.001 },
+    );
+    assertTiles(plan, 400, parakeet.maxSec);
+    expect(plan.map((p) => p.keepEndSec)).toEqual([130, 260, Infinity]);
+  });
+
+  it("rejects a cut when a positive target rounds back to the current timestamp", () => {
+    expect(() => planChunks(
+      [{ startSec: 1e16 - 2, endSec: 1e16 + 2 }],
+      4e16,
+      { targetSec: 1, maxSec: 2e16, overlapSec: 0, minSec: 0 },
+    )).toThrow("chunk settings cannot advance the cut");
   });
 
   it("cuts inside the silence nearest the target", () => {
