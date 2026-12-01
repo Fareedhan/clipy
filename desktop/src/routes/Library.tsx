@@ -244,11 +244,12 @@ export default function Library() {
 
 type Formatter = ReturnType<typeof useFormatter>;
 
-function dayLabel(t: ReturnType<typeof useTranslations<"desktop.library">>, format: Formatter, ms: number): string {
+export function dayLabel(t: ReturnType<typeof useTranslations<"desktop.library">>, format: Formatter, ms: number): string {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   if (ms >= start.getTime()) return t("today");
-  if (ms >= start.getTime() - DAY_MS) return t("yesterday");
+  const yesterday = new Date(start.getFullYear(), start.getMonth(), start.getDate() - 1);
+  if (ms >= yesterday.getTime()) return t("yesterday");
   return format.dateTime(new Date(ms), { weekday: "long", month: "long", day: "numeric" });
 }
 
