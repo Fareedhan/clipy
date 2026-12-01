@@ -713,17 +713,22 @@ pub fn parse(markdown: &str) -> Parsed {
 }
 
 /// `line` (a list item) with its checkbox set to `done`, adding one if it
-/// has none. The bullet and indentation are kept.
+/// has none. The bullet, indentation and trailing whitespace (two spaces
+/// are a Markdown hard line break) are kept.
 pub(crate) fn with_checkbox(line: &str, done: bool) -> String {
-    let trimmed = line.trim_start();
-    let indent = &line[..line.len() - trimmed.len()];
-    let Some(rest) = bullet(trimmed) else {
+    let content = line.trim();
+    let start = line.len() - line.trim_start().len();
+    let indent = &line[..start];
+    let trailing = &line[start + content.len()..];
+    let Some(rest) = bullet(content) else {
         return line.to_string();
     };
-    let marker = trimmed[..trimmed.len() - trimmed[trimmed.len() - rest.len()..].len()].trim_end();
+    // `bullet` returns a trimmed suffix of `content`, which has no trailing
+    // whitespace, so what comes before `rest` is exactly the marker.
+    let marker = content[..content.len() - rest.len()].trim_end();
     let (text, _) = strip_checkbox(rest);
     let check = if done { "[x]" } else { "[ ]" };
-    format!("{indent}{marker} {check} {text}")
+    format!("{indent}{marker} {check} {text}{trailing}")
 }
 
 fn strip_checkbox(text: &str) -> (&str, bool) {
@@ -1007,5 +1012,31 @@ mod tests {
     fn missing_sections_are_added() {
         let out = ensure_items("## Summary\nS", Section::Actions, &["**A**: do it".into()]);
         assert!(out.ends_with("## Action items\n- [ ] **A**: do it\n"));
+    }
+
+    #[test]
+    fn a_checkbox_keeps_the_bullet_indent_and_trailing_spaces() {
+        assert_eq!(
+            with_checkbox("- Ship the report  ", true),
+            "- [x] Ship the report  "
+        );
+        assert_eq!(with_checkbox("- [x] Ship it \t", false), "- [ ] Ship it \t");
+        assert_eq!(
+            with_checkbox("  * Call support ", true),
+            "  * [x] Call support "
+        );
+        assert_eq!(
+            with_checkbox("12. [ ] **A**: one   ", true),
+            "12. [x] **A**: one   "
+        );
+        assert_eq!(
+            with_checkbox("-   Extra spaces", true),
+            "- [x] Extra spaces"
+        );
+        assert_eq!(with_checkbox("- Plain", true), "- [x] Plain");
+        assert_eq!(
+            with_checkbox("Not a list item  ", true),
+            "Not a list item  "
+        );
     }
 }
