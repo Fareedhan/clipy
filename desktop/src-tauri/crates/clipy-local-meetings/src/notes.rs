@@ -549,6 +549,28 @@ fn section_of(heading: &str) -> Section {
     }
 }
 
+/// The prompt's four sections ("## Decisions") written at another level or
+/// as a bold line, as models sometimes do: "# Decisions", "### Action
+/// items", "**Action items:**". Only those exact names, so a discussion
+/// topic such as "### Decisions on pricing" stays a topic.
+fn misplaced_section(line: &str) -> Option<(Section, String)> {
+    let bold = line.starts_with("**") && (line.ends_with("**") || line.ends_with("**:"));
+    if !line.starts_with('#') && !bold {
+        return None;
+    }
+    let name = line
+        .trim_start_matches('#')
+        .trim()
+        .trim_matches('*')
+        .trim_end_matches(':')
+        .trim_matches('*')
+        .trim();
+    let known = ["summary", "decisions", "action items", "discussion"];
+    known
+        .contains(&name.to_lowercase().as_str())
+        .then(|| (section_of(name), name.to_string()))
+}
+
 /// Adds the carried items the notes left out to the end of their section,
 /// creating the section when it is missing, and removes a "None recorded"
 /// line the additions make untrue.
@@ -674,6 +696,11 @@ pub fn parse(markdown: &str) -> Parsed {
         if let Some(h) = line.strip_prefix("## ") {
             section = section_of(h);
             heading = h.trim().to_string();
+            continue;
+        }
+        if let Some((s, name)) = misplaced_section(line) {
+            section = s;
+            heading = name;
             continue;
         }
         if let Some(h) = line.strip_prefix("### ") {
@@ -993,6 +1020,38 @@ mod tests {
             "<user_notes_0000000000000002>\nremember budget\n</user_notes_0000000000000002>"
         ));
         assert!(user.contains("Spell these as written: Clipy"));
+    }
+
+    #[test]
+    fn the_four_sections_are_found_at_any_heading_level() {
+        for heading in [
+            "## Action items",
+            "# Action items",
+            "### Action items",
+            "**Action items**",
+            "**Action items:**",
+            "**Action Items**:",
+        ] {
+            let md = format!(
+                "## Summary\nShort.\n\n{heading}\n- [ ] **Elena**: Send the deck\n\n# Decisions\n- Ship on Friday."
+            );
+            let parsed = parse(&md);
+            assert_eq!(parsed.action_items.len(), 1, "{heading:?}");
+            assert_eq!(parsed.action_items[0].owner.as_deref(), Some("Elena"));
+            assert_eq!(parsed.decisions, vec!["Ship on Friday."], "{heading:?}");
+        }
+    }
+
+    #[test]
+    fn a_discussion_topic_named_like_a_section_stays_a_topic() {
+        let md = "## Discussion\n### Decisions on pricing\n- Elena wants a lower tier.\n**Elena**: wants a lower tier";
+        let parsed = parse(md);
+        assert!(parsed.decisions.is_empty());
+        assert!(parsed
+            .lines
+            .iter()
+            .all(|l| l.section == Section::Discussion));
+        assert_eq!(parsed.lines[0].heading, "Decisions on pricing");
     }
 
     #[test]
