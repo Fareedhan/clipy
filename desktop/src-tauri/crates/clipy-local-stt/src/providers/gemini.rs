@@ -6,7 +6,7 @@
 use base64::Engine as _;
 use serde_json::{json, Value};
 
-use super::http::{client, request_json};
+use super::http::{client, request_json_retrying};
 use super::{engine_name, run_in_pieces, AudioInput, PieceOutput};
 use crate::chunking::RelativeSegment;
 use crate::error::{ProviderError, Result};
@@ -137,12 +137,14 @@ pub(crate) fn transcribe(
             }],
             "generationConfig": { "temperature": 0, "responseMimeType": "application/json", "responseSchema": response_schema() }
         });
-        let req = http
-            .post(&url)
-            .header("x-goog-api-key", api_key)
-            .header("Content-Type", "application/json")
-            .body(body.to_string());
-        let raw = request_json(PROVIDER, req, input.cancel)?;
+        let body = body.to_string();
+        let raw = request_json_retrying(PROVIDER, input.cancel, || {
+            Ok(http
+                .post(&url)
+                .header("x-goog-api-key", api_key)
+                .header("Content-Type", "application/json")
+                .body(body.clone()))
+        })?;
         let text: String = raw
             .pointer("/candidates/0/content/parts")
             .and_then(Value::as_array)

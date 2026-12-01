@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::http::{client, request_json_capped};
+use super::http::{client, request_json_capped, retry_after};
 use super::*;
 use crate::error::SttError;
 use crate::test_server::{Reply, TestServer};
@@ -193,14 +193,119 @@ fn a_400_ends_the_run_only_before_any_piece_has_worked() {
 
 #[test]
 fn every_piece_failing_rejects_with_the_first_error() {
-    let (result, requests) = three_pieces(|n| if n == 1 { 503 } else { 500 }, &CancelToken::new());
+    // 502, not 503: a 503 is sent again once (see request_json_retrying).
+    let (result, requests) = three_pieces(|n| if n == 1 { 502 } else { 500 }, &CancelToken::new());
     let e = result.unwrap_err();
     assert_eq!(
         e.to_string(),
-        "openai-compatible transcription failed (HTTP 503)"
+        "openai-compatible transcription failed (HTTP 502)"
     );
     assert_no_secret(&e);
     assert_eq!(requests, 3);
+}
+
+fn openai_with(server: &TestServer, secs: f64) -> Result<Transcript, SttError> {
+    transcribe_with_provider(
+        &audio(secs, &[]),
+        &ProviderConfig::OpenAiCompatible {
+            base_url: server.base(),
+            api_key: KEY.into(),
+            model: "whisper-1".into(),
+        },
+        &CancelToken::new(),
+    )
+}
+
+#[test]
+fn a_rate_limited_request_is_sent_once_more_after_retry_after() {
+    let n = Arc::new(AtomicUsize::new(0));
+    let c = n.clone();
+    let server = TestServer::start(move |_| {
+        if c.fetch_add(1, Ordering::SeqCst) == 0 {
+            Reply::json(429, json!({ "error": "BODY" })).with_header("retry-after", "0")
+        } else {
+            Reply::json(200, json!({ "text": "after the wait" }))
+        }
+    });
+    let t = openai_with(&server, 2.0).unwrap();
+    assert_eq!(t.segments[0].text, "after the wait");
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 2);
+    // The second request carries the whole upload again, not an emptied stream.
+    assert_eq!(reqs[0].body.len(), reqs[1].body.len());
+    assert!(reqs[1].body.len() > 2 * 16_000);
+}
+
+#[test]
+fn a_streamed_upload_is_sent_again_after_a_503() {
+    let n = Arc::new(AtomicUsize::new(0));
+    let c = n.clone();
+    let server = TestServer::start(move |_| {
+        if c.fetch_add(1, Ordering::SeqCst) == 0 {
+            Reply::json(503, json!({})).with_header("retry-after", "0")
+        } else {
+            Reply::json(
+                200,
+                json!({ "results": { "utterances": [{ "start": 0.1, "end": 0.9, "transcript": "Back." }] } }),
+            )
+        }
+    });
+    let t = transcribe_with_provider(
+        &audio(1.0, &[]),
+        &ProviderConfig::Deepgram {
+            api_key: KEY.into(),
+            model: None,
+            base_url: Some(server.base()),
+        },
+        &CancelToken::new(),
+    )
+    .unwrap();
+    assert_eq!(t.segments[0].text, "Back.");
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].body, reqs[1].body);
+}
+
+#[test]
+fn retry_after_reads_seconds_and_http_dates_capped_at_30_s() {
+    use std::time::UNIX_EPOCH;
+    // Sun, 06 Nov 1994 08:49:37 GMT
+    let now = UNIX_EPOCH + Duration::from_secs(784_111_777);
+    let secs = |h: Option<&str>| retry_after(h, now).as_secs_f64();
+    assert_eq!(secs(Some("2")), 2.0);
+    assert_eq!(secs(Some(" 0 ")), 0.0);
+    assert_eq!(secs(Some("120")), 30.0);
+    assert_eq!(secs(Some("99999999999999999999999")), 30.0);
+    assert_eq!(secs(Some("Sun, 06 Nov 1994 08:49:47 GMT")), 10.0);
+    assert_eq!(secs(Some("Mon, 07 Nov 1994 08:49:37 GMT")), 30.0);
+    assert_eq!(secs(Some("Sun, 06 Nov 1994 08:49:00 GMT")), 0.0);
+    assert_eq!(secs(Some("Tue, 29 Feb 2028 00:00:00 GMT")), 30.0);
+    // Anything else waits 1 s.
+    for h in [
+        None,
+        Some(""),
+        Some("-1"),
+        Some("1.5"),
+        Some("soon"),
+        Some("Sun, 06 Nov 1994 08:49:47"),
+    ] {
+        assert_eq!(secs(h), 1.0, "{h:?}");
+    }
+}
+
+#[test]
+fn a_second_rate_limit_is_the_error_and_other_statuses_are_not_retried() {
+    let server = TestServer::start(|_| Reply::json(429, json!({})).with_header("retry-after", "0"));
+    let e = openai_with(&server, 2.0).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "openai-compatible transcription failed (HTTP 429): rate limited, try again later"
+    );
+    assert_eq!(server.requests().len(), 2);
+
+    let server = TestServer::start(|_| Reply::json(500, json!({})).with_header("retry-after", "0"));
+    openai_with(&server, 2.0).unwrap_err();
+    assert_eq!(server.requests().len(), 1);
 }
 
 #[test]
