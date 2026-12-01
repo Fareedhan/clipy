@@ -54,7 +54,7 @@ const Seconds = z.preprocess((v) => {
 }, z.number().finite().nonnegative());
 
 export const GeminiTranscript = z.object({
-  language: z.string().optional(),
+  language: z.string().nullish(),
   segments: z.array(z.object({ start: Seconds, end: Seconds, text: z.string() })),
 });
 
