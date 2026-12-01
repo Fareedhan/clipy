@@ -570,6 +570,12 @@ describe("transcription.language", () => {
     expect(loadConfig({ ...env, CLIPY_TRANSCRIBE: "none" }).transcription).toStrictEqual({ kind: "none" });
   });
 
+  it("honors an explicit opt-out even when the shell has a language override", () => {
+    const override = { ...env, CLIPY_TRANSCRIBE: "none", CLIPY_TRANSCRIBE_LANGUAGE: "en-US" };
+    expect(loadConfig(override).transcription).toEqual({ kind: "none" });
+    expect(explainConfig(override).transcription.language).toBeNull();
+  });
+
   it.each(["zz", "en-US", "eng", "auto", "jw"])("rejects %s from either source and names the setting", (language) => {
     const error = errorOf(() => loadConfig({ ...env, CLIPY_TRANSCRIBE_LANGUAGE: language }));
     expect(error.message).toContain("transcription.language");
