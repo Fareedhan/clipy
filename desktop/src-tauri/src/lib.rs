@@ -93,6 +93,9 @@ mod webview_scale;
 mod upload;
 mod recording_files;
 mod local;
+// Meeting notes: the call's two tracks, who said what, and notes from the
+// user's own model provider.
+mod meetings;
 
 // Phase 5 polish — cursor + click track sidecar (for click
 // auto-zoom). `cursor_track` does the live capture, `zoom_segments`
@@ -322,6 +325,15 @@ pub fn run() {
             learned_toast::undo_learned_words,
             #[cfg(target_os = "macos")]
             learned_toast::close_learned_toast,
+            meetings::get_meeting_settings,
+            meetings::set_meeting_settings,
+            meetings::get_meeting,
+            meetings::rename_meeting_speaker,
+            meetings::set_meeting_action_done,
+            meetings::redo_meeting,
+            meetings::meeting_markdown,
+            meetings::get_meeting_offer,
+            meetings::answer_meeting_offer,
             transcription_models::get_transcription_settings,
             transcription_models::set_transcription_engine,
             transcription_models::download_transcription_model,
@@ -506,6 +518,8 @@ pub fn run() {
             // The default transcription model downloads by itself once,
             // in the background. Official app on macOS and Windows.
             transcription_models::spawn_auto_download(app.handle().clone());
+            // Offers to record when a call starts (meeting notes on).
+            meetings::start_detection(app.handle());
 
             // Before the tray: its first menu is built in the saved language.
             i18n::load_persisted(app.handle());

@@ -125,6 +125,7 @@ import { UpgradeBanner, upgradeUrl } from "../components/UpgradePrompt";
 import { nativeCameraId, type CameraDevice } from "../lib/windowsCamera";
 import { WhatsNewCard } from "../components/WhatsNewCard";
 import { ModelDownloadNotice } from "../components/ModelDownloadNotice";
+import { MeetingOfferBanner } from "../components/MeetingOfferBanner";
 import { captureScreenshot, getRecorderShortcuts, onScreenshotFinished, onScreenshotShortcut, revealScreenshot, SCREENSHOT_EDITOR_BUSY, offerOnboardingWindow, showNotesWindow, showOnboardingWindow, showScreenshotPanel, showSettingsWindow, updateScreenshotEditor, type ScreenshotDto, type ScreenshotModeDto } from "../lib/bridge";
 import { hotkeyKeycaps } from "../lib/hotkey";
 import { recoveryErrorMessage } from "../lib/recoveryError";
@@ -3033,6 +3034,15 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
       </header>
 
       <div ref={contentRef} className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto">
+
+        {LOCAL_EDITION && phase === "idle" && (
+          <MeetingOfferBanner
+            onRecord={() => {
+              setCaptureMode("video");
+              setAudioOptions((prev) => ({ ...prev, includeSystemAudio: true }));
+            }}
+          />
+        )}
 
         {!LOCAL_EDITION && phase === "idle" && recoverableRecordings.length > 0 && !recoveryExpanded && (
           <div className="flex-shrink-0 px-3.5 pt-2.5">
