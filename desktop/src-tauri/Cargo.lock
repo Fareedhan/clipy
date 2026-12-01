@@ -771,6 +771,7 @@ dependencies = [
  "cc",
  "cidre",
  "clipy-local-edition",
+ "clipy-local-meetings",
  "clipy-local-moments",
  "clipy-local-stt",
  "cpal",
@@ -826,6 +827,14 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "clipy-local-meetings"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
