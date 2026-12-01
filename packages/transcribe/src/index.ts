@@ -39,7 +39,7 @@ export { ModelNotInstalledError, resolveThreads } from "./local.js";
 export { ProviderError } from "./providers/http.js";
 export { toSrt, toVtt } from "./subtitles.js";
 
-const DIARIZE_PROVIDERS = new Set(["deepgram", "assemblyai"]);
+const DIARIZE_PROVIDERS = new Set(["deepgram", "assemblyai", "revai"]);
 
 /** Transcribe a video or audio file. The audio is extracted to a temporary folder that is always removed. */
 export async function transcribe(inputPath: string, config: TranscriptionConfig, options: TranscribeOptions = {}): Promise<TranscribeResult> {
@@ -105,7 +105,7 @@ function runEngine(input: AudioInput, config: Exclude<TranscriptionConfig, { kin
     case "gemini":
       return transcribeGemini(input, config);
     case "revai":
-      return transcribeRevAI(input, config);
+      return transcribeRevAI(input, { ...config, diarize: options.diarize });
     default: {
       const kind = (config as { kind?: unknown }).kind;
       throw new Error(`Unknown transcription kind "${String(kind)}"`);

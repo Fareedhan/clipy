@@ -1789,6 +1789,61 @@ describe("upload progress", () => {
 });
 
 describe("revai", () => {
+  it.runIf(hasFfmpeg)("forwards diarize through transcribe() and keeps repeated turns by the same speaker together", async () => {
+    server = await fakeServer((req, res) => {
+      if (req.url === "/speechtotext/v1/jobs") return json(res, { id: "public-speakers", status: "transcribed" });
+      return json(res, {
+        monologues: [
+          { speaker: 0, elements: [{ type: "text", value: "Hello", ts: 0, end_ts: 0.2 }] },
+          { speaker: 0, elements: [{ type: "text", value: "there", ts: 0.2, end_ts: 0.4 }] },
+          { speaker: 1, elements: [{ type: "text", value: "Hi", ts: 0.4, end_ts: 0.6 }] },
+        ],
+      });
+    });
+    const input = await audioInput(1);
+    const r = await transcribe(input.wavPath, { kind: "revai", apiKey: KEY, baseUrl: server.url }, { diarize: true });
+    expect(r.segments).toEqual([
+      { startMs: 0, endMs: 400, text: "Hello there", speaker: "0", words: [
+        { startMs: 0, endMs: 200, text: "Hello" },
+        { startMs: 200, endMs: 400, text: "there" },
+      ] },
+      { startMs: 400, endMs: 600, text: "Hi", speaker: "1", words: [{ startMs: 400, endMs: 600, text: "Hi" }] },
+    ]);
+  });
+
+  it.each([true, false, undefined])("preserves speaker turns only when diarize is enabled (%s)", async (diarize) => {
+    server = await fakeServer((req, res) => {
+      if (req.url === "/speechtotext/v1/jobs") return json(res, { id: "speakers", status: "transcribed" });
+      return json(res, {
+        monologues: [
+          { speaker: 0, elements: [{ type: "text", value: "Hello", ts: 0, end_ts: 0.3 }, { type: "punct", value: "." }] },
+          { speaker: 1, elements: [{ type: "text", value: "Hi", ts: 0.3, end_ts: 0.6 }, { type: "punct", value: "!" }] },
+        ],
+      });
+    });
+    const r = await transcribeRevAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url, diarize });
+    expect(r.segments).toEqual(diarize ? [
+      { startMs: 0, endMs: 300, text: "Hello.", speaker: "0", words: [{ startMs: 0, endMs: 300, text: "Hello." }] },
+      { startMs: 300, endMs: 600, text: "Hi!", speaker: "1", words: [{ startMs: 300, endMs: 600, text: "Hi!" }] },
+    ] : [
+      { startMs: 0, endMs: 600, text: "Hello. Hi!", words: [
+        { startMs: 0, endMs: 300, text: "Hello." },
+        { startMs: 300, endMs: 600, text: "Hi!" },
+      ] },
+    ]);
+  });
+
+  it.each([null, undefined])("accepts a monologue without a speaker label (%s)", async (speaker) => {
+    server = await fakeServer((req, res) => {
+      if (req.url === "/speechtotext/v1/jobs") return json(res, { id: "unknown-speaker", status: "transcribed" });
+      return json(res, { monologues: [{ speaker, elements: [{ type: "text", value: "Hello", ts: 0, end_ts: 0.3 }] }] });
+    });
+    const r = await transcribeRevAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url, diarize: true });
+    expect(r.segments).toEqual([
+      { startMs: 0, endMs: 300, text: "Hello", words: [{ startMs: 0, endMs: 300, text: "Hello" }] },
+    ]);
+  });
+
   it.each([undefined, "es"])("submits multipart media (language %s), polls the job, and maps monologue elements to ms segments", async (language) => {
     let polls = 0;
     server = await fakeServer((req, res) => {
