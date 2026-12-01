@@ -287,6 +287,33 @@ Hosted providers work the same way (`openrouter`, `openai`, `gemini`, `groq`)
 with `CLIPY_MODEL_API_KEY`, or save the choice with
 `clipy local setup --model-provider ...`.
 
+### Troubleshooting
+
+Start with `clipy doctor --local`. It checks local mode only, makes no request
+to Clipy, and prints a fix hint for anything that is missing. The CLI needs
+Node.js 18.17 or newer (`node --version`).
+
+- **`no X display to record: DISPLAY is unset`** (Linux servers, containers
+  and CI). There is no screen to capture. To record a private virtual display
+  instead, run `clipy record --local --virtual-display --max 30`. It needs
+  ffmpeg with x11grab, Xvfb, xauth, libxtst6 and Python 3 (on Ubuntu:
+  `sudo apt-get install ffmpeg xvfb xauth libxtst6 python3`). To record a real
+  screen, run the command from a desktop session, or point `--x-display :N`
+  at the display. To record a web page rather than a screen, use `--url`.
+- **`no speech model downloaded`, or the speech engine is not installed.**
+  On-device transcription needs two one-time downloads:
+  `clipy models download english-fast` (about 104 MB; `multilingual` is about
+  161 MB) and `clipy speech install` (about 35 MB). `clipy doctor --local`
+  shows which one is missing. To skip the downloads, transcribe with your own
+  key instead: `clipy local setup --transcribe openai --transcribe-key -`.
+- **`0 transcript segments`.** Microphone capture is off unless you pass
+  `--mic`, so a take without it has no speech to transcribe. Record again
+  with `--mic`.
+- **`--out ... is not empty`.** Clipy does not write into a folder that
+  already holds files. Choose a new folder, or add `--force` to replace the
+  take that is there. Without `--out`, each take gets its own folder under
+  `~/clipy/recordings/`.
+  
 ### Deployment options
 
 | Method | Best for |
