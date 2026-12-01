@@ -641,6 +641,25 @@ describe("resuming an interrupted download", () => {
     }
   });
 
+  it("respects cancellation even if the resumable file is already complete", async () => {
+    const srv = await rangeServer();
+    try {
+      const dest = join(tempDir(), "f.part");
+      writeFileSync(dest, body);
+      const controller = new AbortController();
+      controller.abort();
+      const progress: number[] = [];
+      await expect(downloadResumable(
+        `${srv.url}/f`, dest, sha(body), "Test model", controller.signal, (n) => progress.push(n), body.length,
+      )).rejects.toMatchObject({ name: "AbortError" });
+      expect(srv.requests).toHaveLength(0);
+      expect(progress).toEqual([]);
+      expect(readFileSync(dest)).toEqual(body);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it("downloadResumable starts over on 416 or on a 206 for the wrong range", async () => {
     const full = await rangeServer();
     // Answers every request with the whole file as a 206 from byte 0.
