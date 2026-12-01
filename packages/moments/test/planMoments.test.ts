@@ -14,7 +14,12 @@ import {
 } from "../src/index.js";
 import { chatJSON, MAX_COMPLETION_BYTES, withModelProvider } from "../src/llm.js";
 import { localPlannerRetry, parseLocalMoments } from "../src/generated/localMomentPlan.js";
-import { buildCursorEvidenceFromTrack, detectAnnotationSpans, detectFlareSpans } from "../src/generated/keyMomentsCursorContext.js";
+import {
+  buildCursorEvidenceFromTrack,
+  detectAnnotationSpans,
+  detectFlareSpans,
+  detectPenStrokes,
+} from "../src/generated/keyMomentsCursorContext.js";
 
 // The provider payload for the synthetic flare sample (27 s, see
 // fixtures/make-flare-sample.mjs), built the way a desktop app builds it.
@@ -557,6 +562,48 @@ describe("long typing sessions", () => {
     for (const [down, up] of chords) expect(kept.has(down) && kept.has(up)).toBe(true);
     for (const [down, up] of others) expect(kept.has(down)).toBe(kept.has(up));
     expect(others.some(([down]) => kept.has(down))).toBe(true);
+  });
+
+  it("thins plain typing before clicks and pen strokes", async () => {
+    // The same take with a click every minute and a pen stroke in every pen session.
+    const events = typing().flatMap((e) => {
+      const s = e.time_ms % 60_000;
+      if (e.kind === "key_down" && s === 20_000) {
+        const t = e.time_ms;
+        return [e, { kind: "down", time_ms: t + 10, x: 400, y: 300, button: 1 }, { kind: "up", time_ms: t + 80, x: 400, y: 300, button: 1 }];
+      }
+      if (e.kind === "annotation" && e.active) {
+        const t = e.time_ms;
+        return [e, { kind: "down", time_ms: t + 1_000, x: 200, y: 200, button: 1 }, { kind: "move", time_ms: t + 1_500, x: 260, y: 240 }, { kind: "up", time_ms: t + 2_000, x: 300, y: 260, button: 1 }];
+      }
+      return [e];
+    }) as LocalMomentInput["interactions"];
+    const bounded = boundInteractions(events);
+    expect(bounded.length).toBeLessThanOrEqual(MAX_PLANNER_INTERACTIONS);
+    const kept = new Set(bounded);
+    const buttons = pressesWithReleases(events).filter(([down]) => down.kind === "down");
+    expect(buttons).toHaveLength(40);
+    for (const [down, up] of buttons) expect(kept.has(down) && kept.has(up)).toBe(true);
+    // Typing is what gives way: some plain key pairs are dropped.
+    const plainKeys = events.filter((e) => e.kind === "key_down" && e.key_code !== 59);
+    expect(plainKeys.some((e) => !kept.has(e))).toBe(true);
+    // So the gesture rules see the same pen strokes as with every event.
+    const strokes = (list: LocalMomentInput["interactions"]) =>
+      detectPenStrokes(asCursor(list), detectAnnotationSpans(asCursor(list), 1_200_000), detectFlareSpans(asCursor(list)), (x, y) => ({ x, y })).map(
+        (s) => [s.start_ms, s.end_ms],
+      );
+    expect(strokes(events)).toHaveLength(20);
+    expect(strokes(bounded)).toEqual(strokes(events));
+    // And the planner still frames the clicks.
+    const { plan } = await planMoments({
+      schemaVersion: 2,
+      durationMs: 1_200_000,
+      transcript: [],
+      interactions: events,
+      clickElements: [],
+      interactionSelection: "bounded sample; full stream retained locally",
+    });
+    expect(v2(plan).some((m) => m.source === "click")).toBe(true);
   });
 });
 
