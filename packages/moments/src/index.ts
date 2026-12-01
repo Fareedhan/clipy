@@ -123,6 +123,19 @@ function thinEdges<T>(events: readonly T[], edges: number[], budget: number): nu
     } else if (e.kind === "key_down" || e.kind === "down") {
       const open = e.kind === "key_down" ? openKeys : openButtons;
       const id = e.kind === "key_down" ? code : e.button;
+      // Auto-repeat has one release. Add repeated key-downs to the existing
+      // press so each hold is sampled as one unit.
+      if (e.kind === "key_down" && typeof code === "number") {
+        const pending = openKeys.get(code)?.[0];
+        if (pending === CHORD) {
+          kept.push(i);
+          continue;
+        }
+        if (pending !== undefined) {
+          units[pending].push(i);
+          continue;
+        }
+      }
       const unit = [i];
       units.push(unit);
       if (!open.has(id)) open.set(id, []);
