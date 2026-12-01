@@ -674,6 +674,16 @@ describe("a malformed file", () => {
     expect(error.message).not.toContain("deepgram");
   });
 
+  it.each([
+    ["LF", "\n"],
+    ["CRLF", "\r\n"],
+    ["CR", "\r"],
+  ])("locates JSON errors with %s line endings", (_name, eol) => {
+    writeConfig(["{", '  "model": ,', "}"].join(eol));
+    const error = errorOf(() => loadConfig(env));
+    expect(error.message).toMatch(/not valid JSON at line 2, column 12\.$/);
+  });
+
   it("names the bad field", () => {
     writeConfig({ model: { preset: "anthropic", apiKey: "sk-secret-123" } });
     const error = errorOf(() => loadConfig(env));
