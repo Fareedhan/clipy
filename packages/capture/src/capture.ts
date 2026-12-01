@@ -451,7 +451,9 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
   if (!ffmpeg) throw new Error("ffmpeg was not found on PATH (run checkCapture for install steps)");
   const fps = options.fps ?? 30;
   if (!Number.isFinite(fps) || fps < 1 || fps > 120) throw new Error(`fps must be between 1 and 120 (got ${fps})`);
-  if (options.maxSeconds !== undefined && !(options.maxSeconds > 0)) throw new Error("maxSeconds must be positive");
+  if (options.maxSeconds !== undefined && (!Number.isFinite(options.maxSeconds) || options.maxSeconds <= 0)) {
+    throw new Error("maxSeconds must be a finite positive number");
+  }
   checkGain("micGain", options.micGain);
   checkGain("systemGain", options.systemGain);
   const outPath = resolve(options.outPath);
