@@ -1,11 +1,12 @@
 /**
  * The meeting notes as the viewer shows them: the Markdown the model wrote,
- * split into headings, list items and paragraphs, each list item or
- * paragraph tied to its index in `noteLines` (what the notes' sources point
- * at) and each action item checkbox to its index (what
- * `set_meeting_action_done` takes). Mirrors `notes::parse` in
- * `crates/clipy-local-meetings`.
+ * split into headings, list items and paragraphs. Which lines are action
+ * items, and their order, comes from Rust (`noteLines`, from `notes::parse`
+ * in `crates/clipy-local-meetings`), so the checkbox the user ticks is always
+ * the one `set_meeting_action_done` changes. This file only finds each
+ * Markdown line's place in that list, by its text, in order.
  */
+import type { MeetingNoteLineDto } from "./bridge";
 
 export type NotesBlock =
   | { kind: "section"; text: string }
@@ -15,45 +16,31 @@ export type NotesBlock =
       text: string;
       /** Index into `noteLines`, or null when the line is not one of them. */
       line: number | null;
-      /** Set for an action item checkbox: its index among action items. */
+      /** Its index among action items, when Rust says it is one. */
       action: number | null;
       done: boolean;
     };
 
-const NONE_LINES = new Set(["none", "none recorded", "nothing", "n/a", "no decisions", "no action items"]);
-
-function isNoneLine(text: string): boolean {
-  return NONE_LINES.has(text.replace(/\.+$/, "").trim().toLowerCase());
-}
-
+/** The same list markers as `bullet` in notes.rs: "- ", "* ", "• ", "1. ". */
 function bulletText(line: string): string | null {
-  const match = /^(?:[-*•]\s+|\d+\.\s+)(.*)$/.exec(line.trimStart());
+  const match = /^(?:[-*•] |\d+\. )(.*)$/.exec(line.trimStart());
   return match ? match[1].trim() : null;
 }
 
-function checkbox(text: string): { text: string; checkbox: boolean; done: boolean } {
-  const match = /^\[([ xX])\]\s+(.*)$/.exec(text);
-  if (!match) return { text, checkbox: false, done: false };
-  return { text: match[2].trim(), checkbox: true, done: match[1] !== " " };
+/** The same checkboxes as `strip_checkbox` in notes.rs. */
+function withoutCheckbox(text: string): string {
+  const match = /^\[[ xX]\] (.*)$/.exec(text);
+  return match ? match[1].trim() : text;
 }
 
-function isActionHeading(heading: string): boolean {
-  const lower = heading.toLowerCase();
-  return lower.includes("action") || lower.includes("next step") || lower.includes("to-do");
-}
-
-export function notesBlocks(markdown: string, noteLines: readonly string[]): NotesBlock[] {
+export function notesBlocks(markdown: string, noteLines: readonly MeetingNoteLineDto[]): NotesBlock[] {
   const blocks: NotesBlock[] = [];
   let next = 0;
-  let inActions = false;
-  let actions = 0;
   for (const raw of markdown.split("\n")) {
     const line = raw.trim();
     if (!line) continue;
     if (line.startsWith("## ")) {
-      const text = line.slice(3).trim();
-      inActions = isActionHeading(text);
-      blocks.push({ kind: "section", text });
+      blocks.push({ kind: "section", text: line.slice(3).trim() });
       continue;
     }
     if (line.startsWith("### ")) {
@@ -62,34 +49,31 @@ export function notesBlocks(markdown: string, noteLines: readonly string[]): Not
     }
     if (line.startsWith("#")) continue;
     const bullet = bulletText(line);
-    const { text, checkbox: isCheckbox, done } = checkbox(bullet ?? line);
-    if (!text || isNoneLine(text)) {
-      blocks.push({ kind: bullet === null ? "paragraph" : "item", text: text || line, line: null, action: null, done: false });
-      continue;
-    }
+    const text = withoutCheckbox(bullet ?? line);
+    const kind = bullet === null ? "paragraph" : "item";
     let index: number | null = null;
-    const found = noteLines.indexOf(text, next);
-    if (found !== -1) {
-      index = found;
-      next = found + 1;
+    for (let i = next; i < noteLines.length; i++) {
+      if (noteLines[i].text === text) {
+        index = i;
+        next = i + 1;
+        break;
+      }
     }
-    const action = inActions && isCheckbox ? actions++ : null;
-    blocks.push({ kind: bullet === null ? "paragraph" : "item", text, line: index, action, done });
+    const found = index === null ? null : noteLines[index];
+    blocks.push({ kind, text, line: index, action: found?.action ?? null, done: found?.done ?? false });
   }
   return blocks;
 }
 
 /** `**bold**` spans, the one inline style the notes use. */
 export function boldSpans(text: string): { text: string; bold: boolean }[] {
-  const out: { text: string; bold: boolean }[] = [];
   const parts = text.split("**");
   // An odd count means every ** was paired.
-  const paired = parts.length % 2 === 1;
+  if (parts.length % 2 === 0) return [{ text, bold: false }];
+  const out: { text: string; bold: boolean }[] = [];
   parts.forEach((part, index) => {
-    if (!part) return;
-    out.push({ text: part, bold: paired && index % 2 === 1 });
+    if (part) out.push({ text: part, bold: index % 2 === 1 });
   });
-  if (!paired) return [{ text, bold: false }];
   return out;
 }
 

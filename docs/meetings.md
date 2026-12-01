@@ -43,8 +43,12 @@ audio is on. That is because the call is your computer's audio.
     or a browser holds the microphone for three seconds, Clipy shows a
     notification and offers to record.
   - **Not now** keeps Clipy quiet about that app for half an hour.
-  - If you choose **Record** and the call ends while you are still recording,
-    Clipy stops the recording.
+  - If you choose **Record** and a call app lets go of the microphone for 45
+    seconds while you are still recording, Clipy treats the call as over and
+    stops the recording. The wait is long because some apps let go of the
+    microphone while you are muted. A call in a browser never stops the
+    recording by itself: browsers let go of the microphone for other reasons
+    too, so Clipy only reminds you to stop.
   - Clipy never reads audio, window titles or web addresses to notice a call.
     The list of apps is in
     [`detect.rs`](../desktop/src-tauri/crates/clipy-local-meetings/src/detect.rs).
@@ -123,7 +127,8 @@ can:
 
 - copy the notes,
 - write them again (after choosing another model, for example),
-- redo the transcript,
+- redo the transcript. Names you gave move to the voices that spoke at the
+  same times, and the old notes stay until new ones are written,
 - tick off action items,
 - name speakers.
 

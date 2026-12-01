@@ -2352,11 +2352,21 @@ export interface MeetingStatusDto {
   message: string;
 }
 
+export interface MeetingNoteLineDto {
+  text: string;
+  action: number | null;
+  done: boolean;
+}
+
 export interface MeetingDto {
   meeting: MeetingDocDto | null;
   status: MeetingStatusDto | null;
-  /** The notes' lines in order; `meeting.notes.sources[].line` indexes this. */
-  noteLines: string[];
+  /** The notes' lines in order; `meeting.notes.sources[].line` indexes this.
+   * `action` is the line's index among the action items (what
+   * `setMeetingActionDone` takes), decided on the Rust side only. */
+  noteLines: MeetingNoteLineDto[];
+  /** True while the meeting is being worked on or waits its turn. */
+  running: boolean;
   notesPath: string | null;
 }
 

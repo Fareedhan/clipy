@@ -224,9 +224,11 @@ pub fn identify(client: &str) -> Option<&'static App> {
 
 /// A call app must hold the microphone this long before it counts.
 pub const START_HOLD_MS: u64 = 3_000;
-/// The microphone must be free this long before the call counts as over
-/// (apps reopen it when switching devices or unmuting).
-pub const END_GRACE_MS: u64 = 8_000;
+/// The microphone must be free this long before the call counts as over.
+/// Long, because some apps let go of the microphone while you are muted
+/// (and take it again to unmute or switch devices), and a call that ends
+/// stops a recording the user agreed to.
+pub const END_GRACE_MS: u64 = 45_000;
 /// How long a dismissed offer stays quiet for that app.
 pub const SNOOZE_MS: u64 = 30 * 60 * 1000;
 
@@ -422,14 +424,16 @@ mod tests {
                 (4_000, zoom, false),
                 (6_000, none, false), // a blip while switching devices
                 (8_000, zoom, false),
-                (20_000, none, false),
-                (27_000, none, false),
-                (29_000, none, false),
+                (20_000, none, false), // muted for a while: still the call
+                (64_000, zoom, false),
+                (70_000, none, false),
+                (114_000, none, false),
+                (115_000, none, false),
             ],
         );
         assert_eq!(
             events,
-            [(4_000, "start zoom".into()), (29_000, "end zoom".into())]
+            [(4_000, "start zoom".into()), (115_000, "end zoom".into())]
         );
     }
 
@@ -474,7 +478,7 @@ mod tests {
                 (0, zoom, false),
                 (4_000, zoom, false),
                 (20_000, &[], false),
-                (30_000, &[], false),
+                (70_000, &[], false),
             ],
         );
         assert!(first.is_empty());

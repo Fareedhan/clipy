@@ -139,7 +139,7 @@ export function MeetingPanel({
     await run(() => renameMeetingSpeaker(id, speakerId, name));
   };
 
-  const busy = stage === "transcribing" || stage === "voices" || meeting?.notesState.state === "writing";
+  const busy = dto.running && (stage === "transcribing" || stage === "voices" || meeting?.notesState.state === "writing");
   const stageText =
     stage === "transcribing"
       ? t("transcribing")
@@ -183,7 +183,7 @@ export function MeetingPanel({
         </p>
       )}
       {error && <p className="text-[13px] text-[#dc2626]">{error}</p>}
-      {stage === "failed" && (
+      {!busy && (stage === "failed" || meeting) && (
         <button
           type="button"
           onClick={() => void run(() => redoMeeting(id, true))}

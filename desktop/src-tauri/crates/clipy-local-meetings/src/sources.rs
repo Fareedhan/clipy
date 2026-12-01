@@ -121,6 +121,9 @@ mod tests {
             section: Section::Decisions,
             heading: "Decisions".into(),
             text: text.into(),
+            raw: 0,
+            action: None,
+            done: false,
         }
     }
 

@@ -49,6 +49,33 @@ pub(crate) const EVENT_VOICES_PROGRESS: &str = "meeting-voices-progress";
 /// other.
 pub(crate) static FILE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
+/// Meetings being worked on now or waiting their turn. A stage left on disk
+/// for a meeting not in here was cut short (Clipy quit or crashed).
+static RUNNING: parking_lot::Mutex<Vec<std::path::PathBuf>> = parking_lot::Mutex::new(Vec::new());
+
+/// Marks `dir` as being worked on; false if it already was.
+pub(crate) fn mark_running(dir: &Path) -> bool {
+    let mut running = RUNNING.lock();
+    if running.iter().any(|d| d == dir) {
+        return false;
+    }
+    running.push(dir.to_path_buf());
+    true
+}
+
+pub(crate) fn mark_done(dir: &Path) {
+    RUNNING.lock().retain(|d| d != dir);
+}
+
+fn is_running(dir: &Path) -> bool {
+    RUNNING.lock().iter().any(|d| d == dir)
+}
+
+const INTERRUPTED: &str =
+    "Clipy stopped before this meeting was finished. Choose Redo transcript to finish it.";
+const NOTES_INTERRUPTED: &str =
+    "Clipy stopped while the notes were being written. Choose Write notes to try again.";
+
 /// Meeting notes need the on-device engine and system audio capture, which
 /// Clipy Local has on macOS and Windows.
 pub(crate) const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows"));
@@ -269,21 +296,57 @@ pub fn set_meeting_settings(
     Ok(settings_dto(&app))
 }
 
+/// A line of the notes as `notes::parse` reads it: the one place that decides
+/// which lines are action items, so the viewer and `set_meeting_action_done`
+/// always count them the same way.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteLineDto {
+    pub text: String,
+    /// Its index among the action items, when it is one.
+    pub action: Option<usize>,
+    pub done: bool,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingDto {
     pub meeting: Option<Meeting>,
     pub status: Option<MeetingStatusDto>,
     /// The notes' lines in order, for matching `meeting.notes.sources[].line`.
-    pub note_lines: Vec<String>,
+    pub note_lines: Vec<NoteLineDto>,
+    /// True while this meeting is being worked on or waits its turn.
+    pub running: bool,
     pub notes_path: Option<std::path::PathBuf>,
 }
 
 fn meeting_dto(dir: &Path) -> Option<MeetingDto> {
-    let meeting = read_meeting(dir);
-    let status = read_status(dir);
+    let mut meeting = read_meeting(dir);
+    let mut status = read_status(dir);
     if meeting.is_none() && status.is_none() && !has_tracks(dir) {
         return None;
+    }
+    let running = is_running(dir);
+    if !running {
+        if let Some(status) = status.as_mut() {
+            if matches!(status.stage.as_str(), "transcribing" | "voices" | "writing") {
+                status.stage = "failed".into();
+                status.message = INTERRUPTED.into();
+            }
+        }
+        if let Some(meeting) = meeting.as_mut() {
+            if meeting.notes_state == model::NotesState::Writing {
+                meeting.notes_state = model::NotesState::Failed {
+                    message: NOTES_INTERRUPTED.into(),
+                };
+                if status.as_ref().is_some_and(|s| s.message == INTERRUPTED) {
+                    status = Some(MeetingStatusDto {
+                        stage: "ready".into(),
+                        message: String::new(),
+                    });
+                }
+            }
+        }
     }
     let note_lines = meeting
         .as_ref()
@@ -292,7 +355,11 @@ fn meeting_dto(dir: &Path) -> Option<MeetingDto> {
             clipy_local_meetings::notes::parse(&n.markdown)
                 .lines
                 .into_iter()
-                .map(|l| l.text)
+                .map(|l| NoteLineDto {
+                    text: l.text,
+                    action: l.action,
+                    done: l.done,
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -301,6 +368,7 @@ fn meeting_dto(dir: &Path) -> Option<MeetingDto> {
         meeting,
         status,
         note_lines,
+        running,
         notes_path: notes_path.is_file().then_some(notes_path),
     })
 }
@@ -365,7 +433,9 @@ pub fn redo_meeting(app: AppHandle, id: String, transcript: bool) -> Result<(), 
         } else {
             process::Job::Notes
         };
-        process::spawn(app, dir, job);
+        if !process::spawn(app, dir, job) {
+            return Err("Clipy is already working on this meeting.".into());
+        }
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]

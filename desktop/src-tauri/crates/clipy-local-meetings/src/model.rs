@@ -211,45 +211,62 @@ impl Meeting {
         true
     }
 
-    /// Ticks or unticks the `index`th action item, in the list and in the
-    /// notes' Markdown. Returns false when there is no such item.
+    /// Ticks or unticks the `index`th action item (as [`crate::notes::parse`]
+    /// numbers them), in the notes' Markdown and in the list. Returns false
+    /// when there is no such item.
     pub fn set_action_done(&mut self, index: usize, done: bool) -> bool {
         let Some(notes) = self.notes.as_mut() else {
             return false;
         };
-        let Some(item) = notes.action_items.get_mut(index) else {
+        let parsed = crate::notes::parse(&notes.markdown);
+        let Some(line) = parsed.lines.iter().find(|l| l.action == Some(index)) else {
             return false;
         };
-        item.done = done;
-        // The index-th checkbox line under the action items heading.
-        let mut in_actions = false;
-        let mut seen = 0usize;
         let mut lines: Vec<String> = notes.markdown.lines().map(str::to_string).collect();
-        for line in &mut lines {
-            let trimmed = line.trim_start();
-            if let Some(heading) = trimmed.strip_prefix("## ") {
-                let h = heading.to_lowercase();
-                in_actions = h.contains("action") || h.contains("next step") || h.contains("to-do");
-                continue;
-            }
-            if !in_actions {
-                continue;
-            }
-            let indent = line.len() - trimmed.len();
-            for marker in ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "* [X] "] {
-                if let Some(rest) = trimmed.strip_prefix(marker) {
-                    if seen == index {
-                        let bullet = &marker[..2];
-                        let check = if done { "[x]" } else { "[ ]" };
-                        *line = format!("{}{bullet}{check} {rest}", &line[..indent]);
+        lines[line.raw] = crate::notes::with_checkbox(&lines[line.raw], done);
+        notes.markdown = lines.join("\n");
+        let parsed = crate::notes::parse(&notes.markdown);
+        notes.action_items = parsed.action_items;
+        notes.decisions = parsed.decisions;
+        true
+    }
+
+    /// Carries the names given in `previous` to the voices of this meeting
+    /// that spoke at the same times, so a transcript made again (where
+    /// "Person 2" may now be someone else) keeps each name on its person.
+    pub fn carry_names(&mut self, previous: &Meeting) {
+        for old in previous.speakers.iter().filter(|s| s.name.is_some()) {
+            let target = if old.is_self {
+                Some(YOU.to_string())
+            } else {
+                let mut overlap: Vec<(String, u64)> = Vec::new();
+                for before in previous.utterances.iter().filter(|u| u.speaker == old.id) {
+                    for now in self.utterances.iter().filter(|u| u.speaker != YOU) {
+                        let from = before.start_ms.max(now.start_ms);
+                        let to = before.end_ms.min(now.end_ms);
+                        if to > from {
+                            match overlap.iter_mut().find(|(id, _)| *id == now.speaker) {
+                                Some((_, ms)) => *ms += to - from,
+                                None => overlap.push((now.speaker.clone(), to - from)),
+                            }
+                        }
                     }
-                    seen += 1;
-                    break;
+                }
+                overlap
+                    .into_iter()
+                    .max_by_key(|(_, ms)| *ms)
+                    .map(|(id, _)| id)
+            };
+            if let Some(id) = target {
+                if let Some(speaker) = self
+                    .speakers
+                    .iter_mut()
+                    .find(|s| s.id == id && s.name.is_none())
+                {
+                    speaker.name = old.name.clone();
                 }
             }
         }
-        notes.markdown = lines.join("\n");
-        true
     }
 
     pub fn from_json(bytes: &[u8]) -> Result<Self, serde_json::Error> {
@@ -322,6 +339,55 @@ mod tests {
         assert_eq!(notes.action_items[0].owner.as_deref(), Some("Maya"));
         assert_eq!(notes.action_items[1].owner.as_deref(), Some("Person 10"));
         assert!(!m.rename_everywhere("p9", "X"));
+    }
+
+    #[test]
+    fn ticking_skips_an_intro_line_and_handles_numbered_items() {
+        let mut m = with_notes();
+        m.notes.as_mut().unwrap().markdown =
+            "## Action items\nOwners agreed:\n1. [ ] **A**: one\n2. **B**: two\n".into();
+        assert!(m.set_action_done(1, true));
+        let notes = m.notes.as_ref().unwrap();
+        assert_eq!(
+            notes.markdown,
+            "## Action items\nOwners agreed:\n1. [ ] **A**: one\n2. [x] **B**: two"
+        );
+        assert_eq!(notes.action_items.len(), 2);
+        assert!(notes.action_items[1].done && !notes.action_items[0].done);
+        assert!(!m.set_action_done(2, true));
+    }
+
+    #[test]
+    fn a_decisions_and_actions_heading_has_no_action_items() {
+        let mut m = with_notes();
+        m.notes.as_mut().unwrap().markdown =
+            "## Decisions and action items\n- [ ] **A**: one\n".into();
+        assert!(!m.set_action_done(0, true));
+    }
+
+    #[test]
+    fn names_follow_the_voice_that_spoke_at_the_same_time() {
+        let utt = |s: u64, speaker: &str| Utterance {
+            start_ms: s,
+            end_ms: s + 1_000,
+            speaker: speaker.into(),
+            text: "x".into(),
+        };
+        let mut before = with_notes();
+        before.utterances = vec![utt(0, "p1"), utt(5_000, "p2")];
+        before.speakers = vec![Speaker::new("you"), Speaker::new("p1"), Speaker::new("p2")];
+        before.rename("p1", "Maya");
+        before.rename("p2", "Theo");
+        before.rename("you", "Sam");
+        let mut now = with_notes();
+        now.notes = None;
+        now.speakers = vec![Speaker::new("you"), Speaker::new("p1"), Speaker::new("p2")];
+        // Diarized again: the voices are numbered the other way round.
+        now.utterances = vec![utt(0, "p2"), utt(5_000, "p1")];
+        now.carry_names(&before);
+        assert_eq!(now.label("p2"), "Maya");
+        assert_eq!(now.label("p1"), "Theo");
+        assert_eq!(now.label("you"), "Sam");
     }
 
     #[test]

@@ -7,7 +7,9 @@
 //! recording, a notification says so and the popover opens with an offer
 //! (`get_meeting_offer`, the `meeting-offer` event). "Record" turns system
 //! audio on for the next recording; if that recording is still running when
-//! the call ends, Clipy stops it, and the meeting notes follow.
+//! a call app's call ends, Clipy stops it, and the meeting notes follow. A
+//! call in a browser only gets a reminder: browsers let go of the microphone
+//! for other reasons too.
 //!
 //! Nothing here reads audio, window titles or web addresses: only which
 //! apps hold the microphone.
@@ -178,6 +180,21 @@ fn ended(app: &AppHandle, call: &'static App) {
         accepted
     };
     if !accepted || !is_recording(app) {
+        return;
+    }
+    // A browser lets go of the microphone for more than calls (a tab
+    // muted, a site that releases it while you are muted), so it never
+    // stops the recording by itself: it only says so.
+    if call.kind == clipy_local_meetings::detect::Kind::Browser {
+        let _ = app
+            .notification()
+            .builder()
+            .title("Clipy")
+            .body(format!(
+                "{} stopped using your microphone. Stop the recording when the call is over.",
+                call.name
+            ))
+            .show();
         return;
     }
     tracing::info!(app = call.key, "call ended; stopping the meeting recording");

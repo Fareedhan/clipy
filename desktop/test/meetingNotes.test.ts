@@ -17,16 +17,16 @@ const MARKDOWN = [
   "- Only a third share a recording in week one.",
 ].join("\n");
 
-// What `notes::parse(..).lines` gives for the same Markdown.
+// What Rust's `notes::parse(..).lines` gives for the same Markdown.
 const LINES = [
-  "The team set Q3 goals.",
-  "**Maya**: Share the numbers (due Friday)",
-  "**Unassigned**: Book the review",
-  "Only a third share a recording in week one.",
+  { text: "The team set Q3 goals.", action: null, done: false },
+  { text: "**Maya**: Share the numbers (due Friday)", action: 0, done: false },
+  { text: "**Unassigned**: Book the review", action: 1, done: true },
+  { text: "Only a third share a recording in week one.", action: null, done: false },
 ];
 
 describe("notesBlocks", () => {
-  it("ties lines to their index and checkboxes to their action index", () => {
+  it("ties lines to their index and takes action items from Rust", () => {
     const blocks = notesBlocks(MARKDOWN, LINES);
     expect(blocks.map((b) => b.kind)).toEqual([
       "section",
@@ -47,6 +47,13 @@ describe("notesBlocks", () => {
       [0, false],
       [1, true],
     ]);
+  });
+
+  it("does not make a checkbox Rust did not count an action item", () => {
+    const blocks = notesBlocks("## Decisions and action items\n- [ ] **A**: one", [
+      { text: "**A**: one", action: null, done: false },
+    ]);
+    expect(blocks[1]).toMatchObject({ kind: "item", line: 0, action: null });
   });
 
   it("leaves a line the parser did not list unlinked", () => {

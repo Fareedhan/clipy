@@ -46,19 +46,33 @@ const NOTES_MAX_TOKENS: u32 = 4096;
 const LOCAL_ATTEMPT: Duration = Duration::from_secs(10 * 60);
 const HOSTED_ATTEMPT: Duration = Duration::from_secs(3 * 60);
 
-pub(crate) fn spawn<R: Runtime>(app: AppHandle<R>, dir: PathBuf, job: Job) {
+/// Starts (or queues) work on a meeting. Returns false when that meeting is
+/// already being worked on or waiting its turn.
+pub(crate) fn spawn<R: Runtime>(app: AppHandle<R>, dir: PathBuf, job: Job) -> bool {
+    if !super::mark_running(&dir) {
+        return false;
+    }
+    let thread_dir = dir.clone();
     let result = std::thread::Builder::new()
         .name("clipy-meeting".into())
         .spawn(move || {
-            let _one_at_a_time = JOB_LOCK.lock();
-            if let Err(message) = run(&app, &dir, job) {
-                tracing::warn!("meeting processing stopped: {message}");
-                write_status(&app, &dir, "failed", &message);
+            let dir = thread_dir;
+            {
+                let _one_at_a_time = JOB_LOCK.lock();
+                if let Err(message) = run(&app, &dir, job) {
+                    tracing::warn!("meeting processing stopped: {message}");
+                    write_status(&app, &dir, "failed", &message);
+                }
             }
+            super::mark_done(&dir);
+            super::announce(&app, &dir);
         });
     if let Err(error) = result {
         tracing::warn!("meeting thread could not start: {error}");
+        super::mark_done(&dir);
+        return false;
     }
+    true
 }
 
 fn run<R: Runtime>(app: &AppHandle<R>, dir: &Path, job: Job) -> Result<(), String> {
@@ -125,12 +139,17 @@ fn transcript<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> Result<(), String> 
         .and_then(|v| v["app"].as_str().map(str::to_string));
 
     let _lock = FILE_LOCK.lock();
-    // Keep the names given on an earlier run where the voice is the same id.
+    // A transcript made again keeps what the user did with the last one: the
+    // names go to the voices that spoke at the same times, and the notes stay
+    // (linked again to the new lines) until new notes replace them, so a
+    // provider that is down never costs the notes and their ticks.
     if let Some(previous) = read_meeting(dir) {
-        for speaker in &mut meeting.speakers {
-            if let Some(old) = previous.speaker(&speaker.id) {
-                speaker.name = old.name.clone();
-            }
+        meeting.carry_names(&previous);
+        if let Some(mut notes) = previous.notes {
+            let parsed = notes::parse(&notes.markdown);
+            notes.sources = sources::link(&parsed.lines, &meeting.utterances);
+            meeting.notes = Some(notes);
+            meeting.notes_state = NotesState::Ready;
         }
     }
     tracing::info!(
