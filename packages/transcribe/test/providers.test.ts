@@ -2156,3 +2156,21 @@ describe("one language form across engines", () => {
     }
   });
 });
+
+describe("unknown transcription kind", () => {
+  it.runIf(hasFfmpeg)("names the available kinds in the error", async () => {
+    const dir = tempDir();
+    const media = join(dir, "tone.m4a");
+    execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-c:a", "aac", media]);
+    let message = "";
+    try {
+      await transcribe(media, { kind: "not-a-kind" } as never);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain('Unknown transcription kind "not-a-kind"');
+    for (const kind of ["local", "openai-compatible", "deepgram", "assemblyai", "elevenlabs", "gemini", "revai"]) {
+      expect(message).toContain(kind);
+    }
+  });
+});
