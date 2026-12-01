@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use super::http::{client, request_json, upload_body};
 use super::{engine_name, AudioInput};
-use crate::chunking::{group_words_into_segments, to_timeline_within, RelativeSegment, TimedWord};
+use crate::chunking::{group_words_for_language, to_timeline_within, RelativeSegment, TimedWord};
 use crate::error::{ProviderError, Result};
 use crate::util::join_url;
 use crate::Transcript;
@@ -107,7 +107,7 @@ pub(crate) fn transcribe(
                     text: w.punctuated_word.unwrap_or(w.word),
                 })
                 .collect();
-            group_words_into_segments(&words, " ")
+            group_words_for_language(&words, language.as_deref(), None)
         }
     };
     Ok(Transcript {

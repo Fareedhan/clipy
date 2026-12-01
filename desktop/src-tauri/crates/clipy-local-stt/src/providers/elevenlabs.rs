@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use super::http::{client, file_part, request_json};
 use super::{engine_name, whole_piece_segment, AudioInput};
-use crate::chunking::{group_words_into_segments, to_timeline_within, TimedWord};
+use crate::chunking::{group_words_for_language, to_timeline_within, TimedWord};
 use crate::error::{ProviderError, Result};
 use crate::util::join_url;
 use crate::Transcript;
@@ -78,7 +78,14 @@ pub(crate) fn transcribe(
         })
         .collect();
     let duration_sec = input.duration_sec();
-    let mut segments = to_timeline_within(group_words_into_segments(&words, " "), duration_sec);
+    let mut segments = to_timeline_within(
+        group_words_for_language(
+            &words,
+            parsed.language_code.as_deref(),
+            parsed.text.as_deref(),
+        ),
+        duration_sec,
+    );
     if segments.is_empty() {
         segments = to_timeline_within(
             whole_piece_segment(parsed.text.as_deref().unwrap_or(""), duration_sec),
@@ -164,6 +171,36 @@ mod tests {
                 start_ms: 0,
                 end_ms: 1500,
                 text: "Fallback words".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn joins_japanese_words_without_spaces() {
+        // Scribe sends Japanese as timed words with no spacing entries.
+        let server = TestServer::start(|_req| {
+            Reply::json(
+                200,
+                json!({
+                    "language_code": "jpn",
+                    "text": "画面を開いてください。",
+                    "words": [
+                        {"text": "画面", "type": "word", "start": 0.0, "end": 0.4},
+                        {"text": "を", "type": "word", "start": 0.4, "end": 0.5},
+                        {"text": "開いて", "type": "word", "start": 0.5, "end": 0.9},
+                        {"text": "ください。", "type": "word", "start": 0.9, "end": 1.4}
+                    ]
+                }),
+            )
+        });
+        let t = run(&server, 2.0);
+        assert_eq!(t.language.as_deref(), Some("ja"));
+        assert_eq!(
+            t.segments,
+            vec![Segment {
+                start_ms: 0,
+                end_ms: 1400,
+                text: "画面を開いてください。".into(),
             }]
         );
     }
