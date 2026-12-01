@@ -306,9 +306,18 @@ pub fn parse_condensed(answer: &str) -> Condensed {
     let mut into = Into::Notes;
     for line in clean_answer(answer).lines() {
         let trimmed = line.trim();
-        let heading = trimmed.trim_start_matches('#').trim().trim_end_matches(':');
+        // Models often bold the labels ("**Decisions:**", "**Decisions**:",
+        // "## **Decisions**"), as the prompt bolds owners.
+        let bold_line = trimmed.len() > 4 && trimmed.starts_with("**") && trimmed.ends_with("**");
+        let label = trimmed.replace("**", "");
+        let label = label.trim();
+        let heading = label
+            .trim_start_matches('#')
+            .trim()
+            .trim_end_matches(':')
+            .trim();
         let lower = heading.to_lowercase();
-        if trimmed.ends_with(':') || trimmed.starts_with('#') {
+        if label.ends_with(':') || label.starts_with('#') || bold_line {
             if lower.starts_with("decision") {
                 into = Into::Decisions;
                 continue;
@@ -1001,6 +1010,56 @@ mod tests {
         assert_eq!(c.notes, ["a", "b"]);
         assert!(c.decisions.is_empty());
         assert_eq!(c.actions, ["**X**: y"]);
+    }
+
+    #[test]
+    fn bold_condensed_labels_still_start_their_section() {
+        for answer in [
+            "**Notes:**\n- a\n**Decisions:**\n- b\n**Action items:**\n- **X**: y",
+            "**Notes**:\n- a\n**Decisions**:\n- b\n**Action items**:\n- **X**: y",
+            "**Notes**\n- a\n**Decisions**\n- b\n**Action items**\n- **X**: y",
+            "## **Notes**\n- a\n## **Decisions**\n- b\n## **Action items**\n- **X**: y",
+        ] {
+            let c = parse_condensed(answer);
+            assert_eq!(c.notes, ["a"], "{answer}");
+            assert_eq!(c.decisions, ["b"], "{answer}");
+            assert_eq!(c.actions, ["**X**: y"], "{answer}");
+        }
+        // A bold line that is not a label does not move the items.
+        let c = parse_condensed("Notes:\n- a\n**Roadmap**\n- b");
+        assert_eq!(c.notes, ["a", "b"]);
+    }
+
+    #[test]
+    fn carried_items_survive_bold_labels_in_a_condensed_part() {
+        let lines: Vec<(&str, &str)> = (0..60)
+            .map(|i| {
+                if i == 3 {
+                    ("p1", "I will migrate the billing database before launch.")
+                } else {
+                    (
+                        "you",
+                        "We keep talking about the roadmap and the plan for the quarter.",
+                    )
+                }
+            })
+            .collect();
+        let m = meeting(&lines);
+        let g = generate(&m, &Context::default(), 2_000, 9, |p: &Prompt| {
+            Ok::<_, ()>(match p.stage {
+                Stage::Condense { part: 1, .. } => {
+                    "**Notes:**\n- Roadmap talk\n\n**Decisions:**\n- Launch stays in March\n\n**Action items:**\n- **Person 1**: Migrate the billing database (due launch)".into()
+                }
+                Stage::Condense { .. } => "**Notes:**\n- More roadmap talk".into(),
+                // The final answer forgets the migration and the decision.
+                Stage::Notes => "## Summary\nRoadmap.\n\n## Decisions\n- None recorded.\n\n## Action items\n- [ ] **You**: Write the plan\n\n## Discussion\n### Roadmap\n- Talked.".into(),
+            })
+        })
+        .unwrap();
+        assert_eq!(g.decisions, ["Launch stays in March"]);
+        assert_eq!(g.action_items.len(), 2);
+        assert_eq!(g.action_items[1].owner.as_deref(), Some("Person 1"));
+        assert!(!g.markdown.contains("None recorded"));
     }
 
     #[test]
