@@ -74,6 +74,32 @@ describe("standalone click selection", () => {
   });
 });
 
+it("fills the v1 screenshot budget with distinct frames", async () => {
+  const { baseUrl } = await fakeProvider({
+    moments: [
+      ...Array.from({ length: 12 }, (_, index) => ({
+        timestamp_ms: 300 + index * 100,
+        reason: "Shows the same highlighted control",
+      })),
+      { timestamp_ms: 10_000, reason: "Shows the result later" },
+    ],
+  });
+  const { plan } = await planMoments({
+    durationMs: 12_000,
+    transcript: [{ startMs: 200, endMs: 11_000, text: "This control here, then see the result." }],
+    capture: { x: 0, y: 0, width: 200, height: 200 },
+    interactions: [
+      { kind: "key_down", time_ms: 100, key_code: 59 },
+      { kind: "move", time_ms: 150, x: 20, y: 20 },
+      { kind: "key_up", time_ms: 3000, key_code: 59 },
+    ],
+    clickElements: [],
+    interactionSelection: "bounded sample; full stream retained locally",
+  }, { provider: { baseUrl, model: "fixture" } });
+  expect(plan.moments).toHaveLength(2);
+  expect(plan.moments.at(-1)).toEqual({ timestamp_ms: 10_000, reason: "Shows the result later" });
+});
+
 const servers: Server[] = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.close();
