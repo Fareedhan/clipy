@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   groupTokensIntoSegments,
+  groupWordsForLanguage,
   groupWordsIntoSegments,
   mergePieces,
   parseSilencedetectOutput,
@@ -123,6 +124,11 @@ describe("planChunks", () => {
     expect(planChunks([], 0, parakeet)).toEqual([]);
   });
 
+  it("rejects a non-positive target instead of looping forever", () => {
+    expect(() => planChunks([], 200, { ...parakeet, targetSec: 0 })).toThrow("chunk target must be a positive finite number");
+    expect(() => planChunks([], 200, { ...parakeet, targetSec: -1 })).toThrow("chunk target must be a positive finite number");
+  });
+
   it("cuts inside the silence nearest the target", () => {
     const silences: SilenceSpan[] = [
       { startSec: 60, endSec: 61 },
@@ -138,6 +144,15 @@ describe("planChunks", () => {
     // Overlap on both sides of a cut.
     expect(plan[1].extractStartSec).toBe(125.5);
     expect(plan[1].extractDurSec).toBeCloseTo(260 + 2.5 - 125.5);
+  });
+
+  it("uses the earlier silence when two cuts are equally close to the target", () => {
+    const plan = planChunks(
+      [{ startSec: 10.5, endSec: 11.5 }, { startSec: 8.5, endSec: 9.5 }],
+      30,
+      { targetSec: 10, maxSec: 14, overlapSec: 0, minSec: 2 },
+    );
+    expect(plan[0].keepEndSec).toBe(9);
   });
 
   it("cuts mid-audio when there is no silence, and still never exceeds the limit", () => {
@@ -292,6 +307,68 @@ describe("mergePieces", () => {
     ]);
     expect(merged).toEqual([{ startMs: 2000, endMs: 3000, text: "inside" }]);
   });
+
+  it("shifts and clamps a piece's words like its segment", () => {
+    const plan: ChunkPlan = { index: 1, extractStartSec: 100, extractDurSec: 10, keepStartSec: 100, keepEndSec: 110, hardCut: false };
+    const merged = mergePieces([
+      {
+        plan,
+        segments: [
+          {
+            start: 2,
+            end: 5,
+            text: "hello world",
+            words: [
+              { start: 2, end: 3, text: "hello" },
+              { start: 3, end: 5, text: "world" },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(merged).toEqual([
+      {
+        startMs: 102000,
+        endMs: 105000,
+        text: "hello world",
+        words: [
+          { startMs: 102000, endMs: 103000, text: "hello" },
+          { startMs: 103000, endMs: 105000, text: "world" },
+        ],
+      },
+    ]);
+  });
+
+  it("drops a zero-length or reversed segment that lies wholly outside its piece's audio", () => {
+    const plan = planChunks([], 4, LOCAL_CHUNKING["english-fast"]);
+    const merged = mergePieces([
+      {
+        plan: plan[0],
+        segments: [
+          { start: -1, end: -1, text: "before" },
+          { start: 1, end: 2, text: "inside" },
+          { start: 30, end: 30, text: "Thank you." },
+          { start: 31, end: 30, text: "reversed" },
+        ],
+      },
+    ]);
+    expect(merged).toEqual([{ startMs: 1000, endMs: 2000, text: "inside" }]);
+  });
+
+  it("keeps a zero-length segment inside the audio, and one exactly at its edges", () => {
+    const plan = planChunks([], 4, LOCAL_CHUNKING["english-fast"]);
+    const merged = mergePieces([
+      {
+        plan: plan[0],
+        segments: [
+          { start: 0, end: 0, text: "at the start" },
+          { start: 2, end: 2, text: "inside" },
+          { start: 4, end: 4, text: "at the end" },
+        ],
+      },
+    ]);
+    expect(merged.map((s) => s.text)).toEqual(["at the start", "inside", "at the end"]);
+  });
 });
 
 describe("toTimeline", () => {
@@ -310,6 +387,14 @@ describe("toTimeline", () => {
       [4000, 5500],
       [6000, 7000],
     ]);
+  });
+
+  it("drops a zero-length segment after the end of the recording", () => {
+    const segs = [
+      { start: 1, end: 1.5, text: "hi" },
+      { start: 9, end: 9, text: "bye." },
+    ];
+    expect(toTimeline(segs, 4)).toEqual([{ startMs: 1000, endMs: 1500, text: "hi" }]);
   });
 });
 
@@ -374,6 +459,22 @@ describe("grouping", () => {
     expect(segs.map((s) => s.text)).toEqual([`a${" w".repeat(36)}x`, "w w w"]);
   });
 
+  it("ignores non-finite initial timestamps instead of producing NaN segments", () => {
+    const segs = groupTokensIntoSegments([" Hello", " world"], [Number.NaN, 0.5]);
+    expect(segs).toEqual([{ start: 0, end: 0.9, text: "Hello world" }]);
+
+    const infSegs = groupTokensIntoSegments([" Hello", " world"], [Number.POSITIVE_INFINITY, 0.5]);
+    expect(infSegs).toEqual([{ start: 0, end: 0.9, text: "Hello world" }]);
+  });
+
+  it("skips leading empty or whitespace-only tokens before anchoring a segment start", () => {
+    const segs = groupTokensIntoSegments(["", " ", "Hello", " world"], [0, 0.1, 0.5, 0.8]);
+    expect(segs).toHaveLength(1);
+    expect(segs[0].start).toBe(0.5);
+    expect(segs[0].end).toBeCloseTo(1.2);
+    expect(segs[0].text).toBe("Hello world");
+  });
+
   it("assigns each token to the piece whose core holds it", () => {
     const [a, b] = planChunks([{ startSec: 129, endSec: 131 }], 250, LOCAL_CHUNKING["english-fast"]);
     // A sentence running across the cut at 130 s, seen by both pieces.
@@ -394,10 +495,52 @@ describe("grouping", () => {
       { start: 6.5, end: 7, text: "pause" },
     ];
     expect(groupWordsIntoSegments(words)).toEqual([
-      { start: 0, end: 3.2, text: "This is first." },
-      { start: 3.3, end: 4, text: "Then more" },
-      { start: 6, end: 7, text: "after pause" },
+      {
+        start: 0,
+        end: 3.2,
+        text: "This is first.",
+        words: [
+          { start: 0, end: 0.5, text: "This" },
+          { start: 0.5, end: 1, text: "is" },
+          { start: 1, end: 3.2, text: "first." },
+        ],
+      },
+      {
+        start: 3.3,
+        end: 4,
+        text: "Then more",
+        words: [
+          { start: 3.3, end: 3.6, text: "Then" },
+          { start: 3.6, end: 4, text: "more" },
+        ],
+      },
+      {
+        start: 6,
+        end: 7,
+        text: "after pause",
+        words: [
+          { start: 6, end: 6.5, text: "after" },
+          { start: 6.5, end: 7, text: "pause" },
+        ],
+      },
     ]);
+  });
+
+  it("keeps the space before a word that starts with a dot, such as a file name", () => {
+    const at = (text: string, start: number) => ({ start, end: start + 0.3, text });
+    const text = (words: string[]) => groupWordsIntoSegments(words.map((w, i) => at(w, i * 0.3)))[0].text;
+    expect(text(["Open", "the", ".env", "file"])).toBe("Open the .env file");
+    expect(text(["It's", "a", ".NET", "app."])).toBe("It's a .NET app.");
+    expect(text(["about", ".5", "seconds"])).toBe("about .5 seconds");
+    expect(text(["rename", "it", ".tsx"])).toBe("rename it .tsx");
+  });
+
+  it("still joins punctuation that arrives as its own word", () => {
+    const at = (text: string, start: number) => ({ start, end: start + 0.3, text });
+    const text = (words: string[]) => groupWordsIntoSegments(words.map((w, i) => at(w, i * 0.3)))[0].text;
+    expect(text(["Yes", ",", "and", "no", "."])).toBe("Yes, and no.");
+    expect(text(["wait", "...", "what", "?!"])).toBe("wait... what?!");
+    expect(text(["Note", ":", "done", ";", "next"])).toBe("Note: done; next");
   });
 
   it("splits segments on speaker changes and preserves speaker labels", () => {
@@ -408,8 +551,49 @@ describe("grouping", () => {
       { start: 1.25, end: 1.6, text: "Alex.", speaker: "B" },
     ];
     expect(groupWordsIntoSegments(words)).toEqual([
-      { start: 0, end: 0.8, text: "Hello team.", speaker: "A" },
-      { start: 0.85, end: 1.6, text: "Hi Alex.", speaker: "B" },
+      {
+        start: 0,
+        end: 0.8,
+        text: "Hello team.",
+        speaker: "A",
+        words: [
+          { start: 0, end: 0.4, text: "Hello" },
+          { start: 0.45, end: 0.8, text: "team." },
+        ],
+      },
+      {
+        start: 0.85,
+        end: 1.6,
+        text: "Hi Alex.",
+        speaker: "B",
+        words: [
+          { start: 0.85, end: 1.2, text: "Hi" },
+          { start: 1.25, end: 1.6, text: "Alex." },
+        ],
+      },
+    ]);
+  });
+
+  it("splits segments when transitioning between labeled and unlabeled speakers", () => {
+    const words = [
+      { start: 0, end: 0.5, text: "Intro" },
+      { start: 0.6, end: 1.0, text: "Hello", speaker: "A" },
+      { start: 1.1, end: 1.5, text: "there.", speaker: "A" },
+      { start: 1.6, end: 2.0, text: "Outro" },
+    ];
+    expect(groupWordsIntoSegments(words)).toEqual([
+      { start: 0, end: 0.5, text: "Intro", words: [{ start: 0, end: 0.5, text: "Intro" }] },
+      {
+        start: 0.6,
+        end: 1.5,
+        text: "Hello there.",
+        speaker: "A",
+        words: [
+          { start: 0.6, end: 1, text: "Hello" },
+          { start: 1.1, end: 1.5, text: "there." },
+        ],
+      },
+      { start: 1.6, end: 2.0, text: "Outro", words: [{ start: 1.6, end: 2, text: "Outro" }] },
     ]);
   });
 
@@ -445,8 +629,8 @@ describe("grouping", () => {
       { start: 2.6, end: 2.9, text: "Next" },
     ]);
     expect(segs).toEqual([
-      { start: 1, end: 1.3, text: "Done." },
-      { start: 2.6, end: 2.9, text: "Next" },
+      { start: 1, end: 1.3, text: "Done.", words: [{ start: 1, end: 1.3, text: "Done." }] },
+      { start: 2.6, end: 2.9, text: "Next", words: [{ start: 2.6, end: 2.9, text: "Next" }] },
     ]);
 
     expect(
@@ -454,7 +638,7 @@ describe("grouping", () => {
         { start: 1, end: 1.3, text: "Done" },
         { start: 2.5, end: 2.5, text: "." },
       ]),
-    ).toEqual([{ start: 1, end: 1.3, text: "Done." }]);
+    ).toEqual([{ start: 1, end: 1.3, text: "Done.", words: [{ start: 1, end: 1.3, text: "Done." }] }]);
   });
 
   it("keeps chained closing punctuation and ellipsis after a pause or long run", () => {
@@ -466,8 +650,8 @@ describe("grouping", () => {
         { start: 5.1, end: 5.4, text: "Next" },
       ]),
     ).toEqual([
-      { start: 0, end: 3.5, text: "Done.”" },
-      { start: 5.1, end: 5.4, text: "Next" },
+      { start: 0, end: 3.5, text: "Done.”", words: [{ start: 0, end: 3.5, text: "Done.”" }] },
+      { start: 5.1, end: 5.4, text: "Next", words: [{ start: 5.1, end: 5.4, text: "Next" }] },
     ]);
 
     expect(
@@ -477,8 +661,8 @@ describe("grouping", () => {
         { start: 18.3, end: 18.6, text: "Next" },
       ]),
     ).toEqual([
-      { start: 0, end: 18, text: "Wait…" },
-      { start: 18.3, end: 18.6, text: "Next" },
+      { start: 0, end: 18, text: "Wait…", words: [{ start: 0, end: 18, text: "Wait…" }] },
+      { start: 18.3, end: 18.6, text: "Next", words: [{ start: 18.3, end: 18.6, text: "Next" }] },
     ]);
   });
 
@@ -490,10 +674,13 @@ describe("grouping", () => {
         { start: 0.8, end: 1.2, text: "Hi", speaker: "B" },
       ]),
     ).toEqual([
-      { start: 0, end: 0.6, text: "Hello?", speaker: "A" },
-      { start: 0.8, end: 1.2, text: "Hi", speaker: "B" },
+      { start: 0, end: 0.6, text: "Hello?", speaker: "A", words: [{ start: 0, end: 0.6, text: "Hello?" }] },
+      { start: 0.8, end: 1.2, text: "Hi", speaker: "B", words: [{ start: 0.8, end: 1.2, text: "Hi" }] },
     ]);
 
+    // Speaker omitted on punctuation within gap, vs speaker changed.
+    // Wait: when w.speaker !== curSpeaker ("A" vs undefined), we still do not split,
+    // and we do not stretch speaker A's end time with an unlabeled/other-speaker token.
     expect(
       groupWordsIntoSegments([
         { start: 0, end: 0.6, text: "Hello", speaker: "A" },
@@ -501,8 +688,8 @@ describe("grouping", () => {
         { start: 0.8, end: 1.2, text: "Hi", speaker: "B" },
       ]),
     ).toEqual([
-      { start: 0, end: 0.7, text: "Hello?", speaker: "A" },
-      { start: 0.8, end: 1.2, text: "Hi", speaker: "B" },
+      { start: 0, end: 0.6, text: "Hello?", speaker: "A", words: [{ start: 0, end: 0.6, text: "Hello?" }] },
+      { start: 0.8, end: 1.2, text: "Hi", speaker: "B", words: [{ start: 0.8, end: 1.2, text: "Hi" }] },
     ]);
   });
 
@@ -513,8 +700,8 @@ describe("grouping", () => {
         { start: 2.0, end: 2.5, text: ".env" },
       ]),
     ).toEqual([
-      { start: 0, end: 0.5, text: "Open" },
-      { start: 2.0, end: 2.5, text: ".env" },
+      { start: 0, end: 0.5, text: "Open", words: [{ start: 0, end: 0.5, text: "Open" }] },
+      { start: 2.0, end: 2.5, text: ".env", words: [{ start: 2.0, end: 2.5, text: ".env" }] },
     ]);
   });
 
@@ -524,7 +711,17 @@ describe("grouping", () => {
         { start: 0.2, end: 0.2, text: "." },
         { start: 0.3, end: 0.7, text: "Hello" },
       ]),
-    ).toEqual([{ start: 0.2, end: 0.7, text: ". Hello" }]);
+    ).toEqual([
+      {
+        start: 0.2,
+        end: 0.7,
+        text: ". Hello",
+        words: [
+          { start: 0.2, end: 0.2, text: "." },
+          { start: 0.3, end: 0.7, text: "Hello" },
+        ],
+      },
+    ]);
   });
 
   it("does not pull opening punctuation after a pause onto the previous sentence", () => {
@@ -535,8 +732,16 @@ describe("grouping", () => {
         { start: 2.5, end: 2.9, text: "aside)" },
       ]),
     ).toEqual([
-      { start: 1.0, end: 1.3, text: "Wait" },
-      { start: 2.5, end: 2.9, text: "( aside)" },
+      { start: 1.0, end: 1.3, text: "Wait", words: [{ start: 1.0, end: 1.3, text: "Wait" }] },
+      {
+        start: 2.5,
+        end: 2.9,
+        text: "( aside)",
+        words: [
+          { start: 2.5, end: 2.5, text: "(" },
+          { start: 2.5, end: 2.9, text: "aside)" },
+        ],
+      },
     ]);
   });
 
@@ -553,8 +758,8 @@ describe("grouping", () => {
         "",
       ),
     ).toEqual([
-      { start: 0, end: 3.2, text: "終わり。」" },
-      { start: 4.6, end: 5.0, text: "次" },
+      { start: 0, end: 3.2, text: "終わり。」", words: [{ start: 0, end: 3.2, text: "終わり。」" }] },
+      { start: 4.6, end: 5.0, text: "次", words: [{ start: 4.6, end: 5.0, text: "次" }] },
     ]);
 
     // Blank whitespace tokens interleaved and exact SEGMENT_GAP_SEC (0.8) vs > 0.8
@@ -567,16 +772,37 @@ describe("grouping", () => {
         { start: 2.61, end: 2.61, text: "!" },
         { start: 2.65, end: 2.65, text: "?" },
       ]),
-    ).toEqual([{ start: 0, end: 1.8, text: "One, two!?" }]);
+    ).toEqual([
+      {
+        start: 0,
+        end: 1.8,
+        text: "One, two!?",
+        words: [
+          { start: 0, end: 0.5, text: "One" },
+          { start: 1.3, end: 1.35, text: "," },
+          { start: 1.4, end: 1.8, text: "two!?" },
+        ],
+      },
+    ]);
 
-    // Contiguous punctuation extends end when within gap, max length, and speaker,
-    // while backwards/zero-duration punctuation never shrinks end.
+    // Contiguous zero-duration punctuation within gap, max length, and speaker
+    // stays attached in the same segment.
     expect(
       groupWordsIntoSegments([
         { start: 0, end: 1.0, text: "Ok" },
-        { start: 1.2, end: 0.9, text: "." },
+        { start: 1.2, end: 1.2, text: "." },
       ]),
-    ).toEqual([{ start: 0, end: 1.0, text: "Ok." }]);
+    ).toEqual([
+      {
+        start: 0,
+        end: 1.2,
+        text: "Ok.",
+        words: [
+          { start: 0, end: 1.0, text: "Ok" },
+          { start: 1.2, end: 1.2, text: "." },
+        ],
+      },
+    ]);
   });
 
   it("preserves text, monotonicity, and punctuation attachment across randomized word streams", () => {
@@ -623,5 +849,43 @@ describe("grouping", () => {
       const actualChars = segs.map((s) => s.text.replace(/\s+/g, "")).join("");
       expect(actualChars, `seed ${seed}`).toBe(expectedChars);
     }
+  });
+
+  it.each(["。", "！", "？"])("breaks at %s after three seconds of Japanese speech", (mark) => {
+    const words = [
+      { start: 0.1, end: 1.1, text: "まだ" },
+      { start: 1.1, end: 3.2, text: "です" + mark },
+      { start: 3.3, end: 3.8, text: "次" },
+    ];
+    expect(groupWordsForLanguage(words, "ja-JP")).toEqual([
+      {
+        start: 0.1,
+        end: 3.2,
+        text: "まだです" + mark,
+        words: [
+          { start: 0.1, end: 1.1, text: "まだ" },
+          { start: 1.1, end: 3.2, text: "です" + mark },
+        ],
+      },
+      { start: 3.3, end: 3.8, text: "次", words: [{ start: 3.3, end: 3.8, text: "次" }] },
+    ]);
+  });
+
+  it("uses timed tokens if the full transcript disagrees, even after a matching prefix", () => {
+    const words = ["省", "下", "8", "0", "%"].map((text, i) => ({ text, start: i / 5, end: (i + 1) / 5 }));
+    for (const language of ["ZH_hant", "cmn", "yue"]) {
+      expect(groupWordsForLanguage(words, language, "省 下80%额外")).toEqual([{ start: 0, end: 1, text: "省下80%", words }]);
+    }
+  });
+
+  it.each([
+    ["lo", "ຂອບ", "ໃຈ", "ຂອບໃຈ"],
+    ["khm", "អរ", "គុណ", "អរគុណ"],
+    ["mya", "ကျေးဇူး", "တင်ပါတယ်", "ကျေးဇူးတင်ပါတယ်"],
+    ["ko-KR", "화면을", "여세요", "화면을 여세요"],
+    ["und", "read", "on", "read on"],
+  ])("groups bare words for %s", (language, first, second, expected) => {
+    const words = [{ start: 0, end: 0.5, text: first }, { start: 0.5, end: 1, text: second }];
+    expect(groupWordsForLanguage(words, language)).toEqual([{ start: 0, end: 1, text: expected, words }]);
   });
 });
