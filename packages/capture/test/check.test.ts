@@ -149,6 +149,10 @@ describe("capture helpers", () => {
     expect(looksLikeMacPermissionError("Conversion failed!")).toBe(false);
   });
 
+  it.each(["-0.5", "", " ", null, "1e308"])("ignores an invalid duration from ffprobe (%s)", (duration) => {
+    expect(parseProbeJson(JSON.stringify({ format: { duration } })).durationMs).toBeNull();
+  });
+
   it("reads ffprobe JSON", () => {
     expect(
       parseProbeJson(
