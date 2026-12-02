@@ -82,12 +82,27 @@ interface EdgeEvent {
   button?: unknown;
 }
 
+/** Whole units (a press and its release), spread evenly, holding at most `room` events. */
+function sampleUnits(units: number[][], room: number): number[] {
+  const size = (list: number[][]) => list.reduce((n, u) => n + u.length, 0);
+  if (size(units) <= room) return units.flat();
+  let count = Math.min(units.length, room);
+  let chosen = evenly(units.map((_u, k) => k), count).map((k) => units[k]);
+  while (size(chosen) > room && count > 0) {
+    count = Math.max(0, count - Math.ceil((size(chosen) - room) / 2));
+    chosen = evenly(units.map((_u, k) => k), count).map((k) => units[k]);
+  }
+  return chosen.flat();
+}
+
 /**
  * Button, key and annotation events thinned to `budget` without changing
  * what the gesture rules see: every Control and annotation event, and every
  * non-modifier key press during a Control hold (it makes a chord) with its
- * release, are kept; other key presses and clicks are dropped only as whole
- * down/up pairs.
+ * release, are kept. Then clicks, which make click and pen-stroke moments,
+ * are kept before other key presses, which only feed the typing summary; both
+ * are dropped only as whole down/up pairs. This is the order the desktop
+ * app's provider thinning uses.
  */
 function thinEdges<T>(events: readonly T[], edges: number[], budget: number): number[] {
   if (edges.length <= budget) return edges;
@@ -95,7 +110,10 @@ function thinEdges<T>(events: readonly T[], edges: number[], budget: number): nu
   const time = (i: number) => (typeof at(i).time_ms === "number" ? (at(i).time_ms as number) : 0);
   const ordered = [...edges].sort((a, b) => time(a) - time(b) || a - b);
   const kept: number[] = [];
-  const units: number[][] = [];
+  // Clicks and keys are sampled separately, clicks first, so a long typing
+  // burst cannot crowd out the clicks that pick frames.
+  const clickUnits: number[][] = [];
+  const keyUnits: number[][] = [];
   // Presses waiting for their release, oldest first, per key code or button:
   // the index of the press's unit, or CHORD for a chord press, which is kept
   // and whose release is kept with it.
@@ -135,8 +153,10 @@ function thinEdges<T>(events: readonly T[], edges: number[], budget: number): nu
       const pending = openKeys.get(code)!;
       if (pending.length === 0) pending.push(CHORD);
     } else if (e.kind === "key_down" || e.kind === "down") {
-      const open = e.kind === "key_down" ? openKeys : openButtons;
-      const id = e.kind === "key_down" ? code : e.button;
+      const isKey = e.kind === "key_down";
+      const open = isKey ? openKeys : openButtons;
+      const units = isKey ? keyUnits : clickUnits;
+      const id = isKey ? code : e.button;
       // Auto-repeat has one release. Add repeated key-downs to the existing
       // press so each hold is sampled as one unit.
       if (e.kind === "key_down" && typeof code === "number") {
@@ -155,8 +175,10 @@ function thinEdges<T>(events: readonly T[], edges: number[], budget: number): nu
       if (!open.has(id)) open.set(id, []);
       open.get(id)!.push(units.length - 1);
     } else {
-      const open = e.kind === "key_up" ? openKeys : openButtons;
-      const id = e.kind === "key_up" ? code : e.button;
+      const isKey = e.kind === "key_up";
+      const open = isKey ? openKeys : openButtons;
+      const units = isKey ? keyUnits : clickUnits;
+      const id = isKey ? code : e.button;
       const pending = open.get(id);
       const unitIndex = pending?.shift();
       if (unitIndex === CHORD) kept.push(i);
@@ -165,15 +187,9 @@ function thinEdges<T>(events: readonly T[], edges: number[], budget: number): nu
     }
   }
   if (kept.length >= budget) return evenly(kept, budget);
-  const room = budget - kept.length;
-  const size = (list: number[][]) => list.reduce((n, u) => n + u.length, 0);
-  let count = Math.min(units.length, room);
-  let chosen = evenly(units.map((_u, k) => k), count).map((k) => units[k]);
-  while (size(chosen) > room && count > 0) {
-    count = Math.max(0, count - Math.ceil((size(chosen) - room) / 2));
-    chosen = evenly(units.map((_u, k) => k), count).map((k) => units[k]);
-  }
-  return [...kept, ...chosen.flat()];
+  const clicks = sampleUnits(clickUnits, budget - kept.length);
+  const keys = sampleUnits(keyUnits, budget - kept.length - clicks.length);
+  return [...kept, ...clicks, ...keys];
 }
 
 /**
