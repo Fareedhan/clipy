@@ -376,6 +376,8 @@ export interface TimedWord {
 }
 
 const SENTENCE_END = /[.!?…。！？]["'’”)\]}」』）]?$/;
+/** Opening punctuation that begins a phrase rather than closing the previous one. */
+const OPENING_PUNCT = /^[(\[{“‘「『（¿¡]/u;
 
 // Providers use both ISO 639-1 and 639-3, sometimes with a region or script subtag.
 const UNSPACED_LANGUAGE = /^(?:ja|jpn|zh|zho|chi|cmn|yue|th|tha|lo|lao|km|khm|my|mya|bur)(?:[-_]|$)/i;
@@ -438,6 +440,7 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner: WordJoiner = 
   const segs: RelativeSegment[] = [];
   let cur: TimedWord[] = [];
   let curSpeaker: string | undefined;
+  let sentenceEnded = false;
   const flush = () => {
     if (cur.length === 0) return;
     const words = cur.map((w) => ({ start: w.start, end: Math.max(w.end, w.start), text: w.text.trim() })).filter((w) => w.text);
@@ -463,21 +466,36 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner: WordJoiner = 
     }
     cur = [];
     curSpeaker = undefined;
+    sentenceEnded = false;
   };
   for (const w of words) {
-    if (!w.text.trim()) continue;
+    const trimmed = w.text.trim();
+    if (!trimmed) continue;
     const last = cur[cur.length - 1];
-    if (
-      last &&
-      (w.start - last.end > SEGMENT_GAP_SEC ||
+    const wouldSplit =
+      last !== undefined &&
+      (sentenceEnded ||
+        w.start - last.end > SEGMENT_GAP_SEC ||
         w.end - cur[0].start > SEGMENT_MAX_SEC ||
-        w.speaker !== curSpeaker)
-    ) {
+        w.speaker !== curSpeaker);
+    if (wouldSplit) {
+      // Closing/trailing punctuation never starts a new segment: models often
+      // emit a mark after the pause, length limit, or speaker boundary following its word.
+      if (!/[\p{L}\p{N}]/u.test(trimmed) && !OPENING_PUNCT.test(trimmed)) {
+        const mergedText = `${last.text.trim()}${trimmed}`;
+        cur[cur.length - 1] = { ...last, text: mergedText };
+        if (SENTENCE_END.test(mergedText) && last.end - cur[0].start >= 3) {
+          sentenceEnded = true;
+        }
+        continue;
+      }
       flush();
     }
     curSpeaker = w.speaker;
     cur.push(w);
-    if (SENTENCE_END.test(w.text.trim()) && w.end - cur[0].start >= 3) flush();
+    if (SENTENCE_END.test(trimmed) && w.end - cur[0].start >= 3) {
+      sentenceEnded = true;
+    }
   }
   flush();
   return segs;

@@ -376,6 +376,33 @@ describe("deepgram", () => {
     ]);
   });
 
+  it("keeps standalone punctuation with the preceding word across a pause and speaker change", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, {
+        results: {
+          channels: [
+            {
+              alternatives: [
+                {
+                  words: [
+                    { word: "done", punctuated_word: "Done", start: 0.2, end: 0.6, speaker: 0 },
+                    { word: ".", punctuated_word: ".", start: 1.8, end: 1.8, speaker: 1 },
+                    { word: "next", punctuated_word: "Next", start: 1.9, end: 2.3, speaker: 1 },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    const r = await transcribeDeepgram(await audioInput(3), { apiKey: KEY, baseUrl: server.url, diarize: true });
+    expect(r.segments).toEqual([
+      { startMs: 200, endMs: 600, text: "Done.", speaker: "0", words: [{ startMs: 200, endMs: 600, text: "Done." }] },
+      { startMs: 1900, endMs: 2300, text: "Next", speaker: "1", words: [{ startMs: 1900, endMs: 2300, text: "Next" }] },
+    ]);
+  });
+
   it("does not emit speaker labels when diarize is off even if the answer carries them", async () => {
     server = await fakeServer((_req, res) =>
       json(res, {
@@ -829,6 +856,26 @@ describe("assemblyai", () => {
     ]);
   });
 
+  it("keeps standalone punctuation with the preceding word across a pause when utterances are absent", async () => {
+    server = await fakeServer((req, res) => {
+      if (req.url === "/v2/upload") return json(res, { upload_url: "u" });
+      return json(res, {
+        id: "t-punct",
+        status: "completed",
+        words: [
+          { text: "One", start: 100, end: 400 },
+          { text: ".", start: 1500, end: 1500 },
+          { text: "Two", start: 1600, end: 2000 },
+        ],
+      });
+    });
+    const r = await transcribeAssemblyAI(await audioInput(3), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 });
+    expect(r.segments).toEqual([
+      { startMs: 100, endMs: 400, text: "One.", words: [{ startMs: 100, endMs: 400, text: "One." }] },
+      { startMs: 1600, endMs: 2000, text: "Two", words: [{ startMs: 1600, endMs: 2000, text: "Two" }] },
+    ]);
+  });
+
   it("omits speaker_labels and speaker fields when diarize is off", async () => {
     server = await fakeServer((req, res) => {
       if (req.url === "/v2/upload") return json(res, { upload_url: "u" });
@@ -1089,6 +1136,24 @@ describe("elevenlabs", () => {
     server = await fakeServer((_req, res) => json(res, { language_code: reported, words: [{ text: "Hola", start: 0, end: 0.5, type: "word" }] }));
     const r = await transcribeElevenLabs(await audioInput(1), { apiKey: KEY, baseUrl: server.url });
     expect(r.language).toBe(code);
+  });
+
+  it("keeps standalone punctuation emitted after a pause with the preceding sentence", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, {
+        language_code: "eng",
+        words: [
+          { text: "Done", start: 1.0, end: 1.3, type: "word" },
+          { text: ".", start: 2.5, end: 2.5, type: "word" },
+          { text: "Next", start: 2.6, end: 2.9, type: "word" },
+        ],
+      }),
+    );
+    const r = await transcribeElevenLabs(await audioInput(4), { apiKey: KEY, baseUrl: server.url });
+    expect(r.segments).toEqual([
+      { startMs: 1000, endMs: 1300, text: "Done.", words: [{ startMs: 1000, endMs: 1300, text: "Done." }] },
+      { startMs: 2600, endMs: 2900, text: "Next", words: [{ startMs: 2600, endMs: 2900, text: "Next" }] },
+    ]);
   });
 
   it("reports HTTP errors safely", async () => {
