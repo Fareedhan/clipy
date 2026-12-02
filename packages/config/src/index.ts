@@ -328,12 +328,12 @@ function mergeTranscription(stored: StoredTranscription | undefined, env: NodeJS
 
 function resolveTranscription(stored: StoredTranscription | undefined, env: NodeJS.ProcessEnv, path: string): TranscriptionConfig {
   const { draft } = mergeTranscription(stored, env);
-  const language = transcriptionLanguageSchema.safeParse(draft.language);
+  const envKind = envValue(env, "CLIPY_TRANSCRIBE");
+  const language = transcriptionLanguageSchema.safeParse(envKind === "none" ? undefined : draft.language);
   if (!language.success) {
     throw new ConfigError(`CLIPY_TRANSCRIBE_LANGUAGE ("transcription.language") ${language.error.issues[0].message}.`);
   }
   const languageOption = language.data ? { language: language.data } : {};
-  const envKind = envValue(env, "CLIPY_TRANSCRIBE");
   const envKey = envValue(env, "CLIPY_TRANSCRIBE_API_KEY");
   const envModel = envValue(env, "CLIPY_TRANSCRIBE_MODEL");
   const hostedKinds = TRANSCRIPTION_KINDS.filter((kind) => kind !== "none" && kind !== "local").join(", ");
