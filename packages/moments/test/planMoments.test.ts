@@ -176,6 +176,35 @@ describe("click cluster labels", () => {
 });
 
 describe("planMoments with an OpenAI-compatible provider", () => {
+  it.each([
+    { visibleClick: true, source: "fused", frameAt: 2800 },
+    { visibleClick: false, source: "spoken", frameAt: 2000 },
+  ])("ignores an off-window click when visibleClick=$visibleClick", async ({ visibleClick, source, frameAt }) => {
+    const reason = "Points out the Save button";
+    const { baseUrl } = await fakeProvider({ moments: [{ timestamp_ms: 2000, reason }] });
+    const interactions: LocalMomentInput["interactions"] = [
+      { kind: "down", time_ms: 2100, x: 330, y: 100, button: 1 },
+    ];
+    if (visibleClick) interactions.push({ kind: "down", time_ms: 2800, x: 80, y: 100, button: 1 });
+    const { plan } = await planMoments({
+      schemaVersion: 2,
+      durationMs: 6000,
+      transcript: [{ startMs: 1950, endMs: 2900, text: "This is the Save button." }],
+      interactions,
+      clickElements: [],
+      interactionSelection: "bounded sample; full stream retained locally",
+      capture: { x: 0, y: 0, width: 200, height: 200 },
+    }, { provider: { baseUrl, model: "test/model" } });
+
+    expect(v2(plan)).toEqual([{
+      timestamp_ms: 2000,
+      frame_at_ms: frameAt,
+      source,
+      reason,
+      ...(visibleClick ? { x: 0.4, y: 0.5 } : {}),
+    }]);
+  });
+
   it("adds the model's spoken cues on top of the rules", async () => {
     const { baseUrl, seen } = await fakeProvider({ moments: fixture.llmMoments });
     const { plan, planner } = await planMoments(payload(), {
