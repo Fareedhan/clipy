@@ -312,7 +312,7 @@ async function transfer(
   // A file that already reached its full size (the process stopped before
   // renaming it) needs no request at all if it verifies.
   if (offset > 0 && maxBytes !== undefined && offset >= maxBytes) {
-    if (offset === maxBytes && (await fileMatches(dest, sha256))) {
+    if (offset === maxBytes && (await fileMatches(dest, sha256, signal))) {
       onBytes?.(offset);
       return;
     }
