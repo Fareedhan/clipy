@@ -402,6 +402,7 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner: WordJoiner = 
   const segs: RelativeSegment[] = [];
   let cur: TimedWord[] = [];
   let curSpeaker: string | undefined;
+  let segmentEnd = 0;
   const flush = () => {
     if (cur.length === 0) return;
     const words = cur.map((w) => ({ start: w.start, end: Math.max(w.end, w.start), text: w.text.trim() })).filter((w) => w.text);
@@ -419,7 +420,7 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner: WordJoiner = 
     if (text) {
       segs.push({
         start: cur[0].start,
-        end: Math.max(cur[cur.length - 1].end, cur[0].start),
+        end: segmentEnd,
         text,
         ...(curSpeaker !== undefined ? { speaker: curSpeaker } : {}),
         words,
@@ -430,16 +431,18 @@ export function groupWordsIntoSegments(words: TimedWord[], joiner: WordJoiner = 
   };
   for (const w of words) {
     if (!w.text.trim()) continue;
-    const last = cur[cur.length - 1];
     if (
-      last &&
-      (w.start - last.end > SEGMENT_GAP_SEC ||
+      cur.length > 0 &&
+      (w.start - segmentEnd > SEGMENT_GAP_SEC ||
         w.end - cur[0].start > SEGMENT_MAX_SEC ||
         w.speaker !== curSpeaker)
     ) {
       flush();
     }
     curSpeaker = w.speaker;
+    // Overlapping word timestamps can end out of order.
+    const wordEnd = Math.max(w.start, w.end);
+    segmentEnd = cur.length === 0 ? wordEnd : Math.max(segmentEnd, wordEnd);
     cur.push(w);
     if (SENTENCE_END.test(w.text.trim()) && w.end - cur[0].start >= 3) flush();
   }

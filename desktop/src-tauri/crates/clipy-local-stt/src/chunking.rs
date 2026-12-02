@@ -396,7 +396,8 @@ fn tidy_punctuation(s: &str) -> String {
 pub fn group_words_into_segments(words: &[TimedWord], joiner: &str) -> Vec<RelativeSegment> {
     let mut segs = Vec::new();
     let mut cur: Vec<&TimedWord> = Vec::new();
-    let flush = |cur: &mut Vec<&TimedWord>, segs: &mut Vec<RelativeSegment>| {
+    let mut segment_end = 0.0_f64;
+    let flush = |cur: &mut Vec<&TimedWord>, segment_end: f64, segs: &mut Vec<RelativeSegment>| {
         if cur.is_empty() {
             return;
         }
@@ -408,11 +409,9 @@ pub fn group_words_into_segments(words: &[TimedWord], joiner: &str) -> Vec<Relat
             .join(joiner);
         let text = tidy_punctuation(&joined).trim().to_string();
         if !text.is_empty() {
-            let first = cur[0];
-            let last = cur[cur.len() - 1];
             segs.push(RelativeSegment {
-                start: first.start,
-                end: last.end.max(first.start),
+                start: cur[0].start,
+                end: segment_end,
                 text,
             });
         }
@@ -422,17 +421,24 @@ pub fn group_words_into_segments(words: &[TimedWord], joiner: &str) -> Vec<Relat
         if w.text.trim().is_empty() {
             continue;
         }
-        if let Some(last) = cur.last() {
-            if w.start - last.end > SEGMENT_GAP_SEC || w.end - cur[0].start > SEGMENT_MAX_SEC {
-                flush(&mut cur, &mut segs);
-            }
+        if !cur.is_empty()
+            && (w.start - segment_end > SEGMENT_GAP_SEC || w.end - cur[0].start > SEGMENT_MAX_SEC)
+        {
+            flush(&mut cur, segment_end, &mut segs);
         }
+        // Overlapping word timestamps can end out of order.
+        let word_end = w.start.max(w.end);
+        segment_end = if cur.is_empty() {
+            word_end
+        } else {
+            segment_end.max(word_end)
+        };
         cur.push(w);
         if ends_sentence(w.text.trim()) && w.end - cur[0].start >= 3.0 {
-            flush(&mut cur, &mut segs);
+            flush(&mut cur, segment_end, &mut segs);
         }
     }
-    flush(&mut cur, &mut segs);
+    flush(&mut cur, segment_end, &mut segs);
     segs
 }
 
@@ -670,6 +676,46 @@ mod tests {
         let g = group_words_into_segments(&words, " ");
         let texts: Vec<_> = g.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(texts, vec!["This is fine.", "Then,", "later"]);
+    }
+
+    fn word(start: f64, end: f64, text: &str) -> TimedWord {
+        TimedWord {
+            start,
+            end,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn word_group_preserves_the_furthest_end() {
+        let words = [word(0.0, 2.4, "Save"), word(0.5, 0.8, "it")];
+        let segments = to_timeline(group_words_into_segments(&words, " "));
+
+        assert_eq!(
+            segments,
+            vec![Segment {
+                start_ms: 0,
+                end_ms: 2400,
+                text: "Save it".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn word_groups_split_at_real_pauses() {
+        let words = [
+            word(0.0, 2.4, "Save"),
+            word(0.5, 0.8, "it"),
+            word(2.6, 2.8, "now"),
+            word(4.0, 4.2, "Done"),
+        ];
+        let segments = group_words_into_segments(&words, " ");
+
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].text, "Save it now");
+        assert_eq!(segments[0].end, 2.8);
+        assert_eq!(segments[1].text, "Done");
+        assert_eq!(segments[1].start, 4.0);
     }
 
     fn rel(start: f64, end: f64, text: &str) -> RelativeSegment {

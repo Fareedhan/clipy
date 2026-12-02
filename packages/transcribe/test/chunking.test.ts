@@ -526,6 +526,39 @@ describe("grouping", () => {
     ]);
   });
 
+  it("preserves the end time of a word that extends beyond the last word", () => {
+    const words = [
+      { start: 0, end: 2.4, text: "Save" },
+      { start: 0.5, end: 0.8, text: "it" },
+    ];
+
+    expect(toTimeline(groupWordsIntoSegments(words))).toEqual([
+      {
+        startMs: 0,
+        endMs: 2400,
+        text: "Save it",
+        words: [
+          { startMs: 0, endMs: 2400, text: "Save" },
+          { startMs: 500, endMs: 800, text: "it" },
+        ],
+      },
+    ]);
+  });
+
+  it("separates a real pause from a gap already covered by an overlapping word", () => {
+    const words = [
+      { start: 0, end: 2.4, text: "Save" },
+      { start: 0.5, end: 0.8, text: "it" },
+      { start: 2.6, end: 2.8, text: "now" },
+      { start: 4, end: 4.2, text: "Done" },
+    ];
+
+    expect(groupWordsIntoSegments(words).map(({ start, end, text }) => ({ start, end, text }))).toEqual([
+      { start: 0, end: 2.8, text: "Save it now" },
+      { start: 4, end: 4.2, text: "Done" },
+    ]);
+  });
+
   it("keeps the space before a word that starts with a dot, such as a file name", () => {
     const at = (text: string, start: number) => ({ start, end: start + 0.3, text });
     const text = (words: string[]) => groupWordsIntoSegments(words.map((w, i) => at(w, i * 0.3)))[0].text;
