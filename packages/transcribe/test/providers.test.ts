@@ -2379,6 +2379,12 @@ describe("languageCode", () => {
     expect(languageCode(raw)).toBeUndefined();
   });
 });
+it.each(["constructor", "Constructor", "__proto__"])(
+  "does not treat prototype properties as language names: %s",
+  (raw) => {
+    expect(languageCode(raw)).toBeUndefined();
+  },
+);
 
 describe("one language form across engines", () => {
   it("normalises Gemini's language when the model answers with a name", async () => {
