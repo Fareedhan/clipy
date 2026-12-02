@@ -409,6 +409,19 @@ function unspacedSeparator(previous: TimedWord, next: TimedWord): string {
   return LATIN_END.test(previous.text) && LATIN_START.test(next.text) ? " " : "";
 }
 
+/**
+ * Text for one run of words a provider already bounded (such as an utterance) in an
+ * unspaced script, joined like groupWordsForLanguage. Undefined for other languages
+ * or when there are no words, so the caller keeps the provider's text.
+ */
+export function joinWordsForLanguage(words: TimedWord[], language?: string | null, transcript?: string | null): string | undefined {
+  if (!UNSPACED_LANGUAGE.test(language?.trim() ?? "")) return undefined;
+  const tokens = words.map((w) => ({ ...w, text: w.text.trim() })).filter((w) => w.text);
+  if (tokens.length === 0) return undefined;
+  const aligned = (transcript ? wordsWithTranscriptSpacing(tokens, transcript) : undefined) ?? tokens;
+  return aligned.map((w, i) => (i ? unspacedSeparator(aligned[i - 1], w) : "") + w.text).join("").trim();
+}
+
 /** In unspaced scripts, use a matching display transcript or the separators carried by the tokens. */
 export function groupWordsForLanguage(words: TimedWord[], language?: string | null, transcript?: string | null): RelativeSegment[] {
   if (!UNSPACED_LANGUAGE.test(language?.trim() ?? "")) return groupWordsIntoSegments(words);
