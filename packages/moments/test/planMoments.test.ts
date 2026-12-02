@@ -578,6 +578,31 @@ describe("Control chords when the edges are thinned", () => {
     // click pair does not fit in the last one and goes as a pair.
     expect(boundInteractions(events, 5)).toEqual(events.slice(2));
   });
+  it("keeps chords while either Control key remains held", () => {
+    type Event = LocalMomentInput["interactions"][number];
+
+    const events: Event[] = [
+      { kind: "key_down", time_ms: 0, key_code: 59 },
+      { kind: "key_down", time_ms: 1, key_code: 62 },
+      { kind: "key_up", time_ms: 2, key_code: 59 },
+
+      // Two ordinary clicks compete for the interaction budget.
+      { kind: "down", time_ms: 3, button: 1, x: 10, y: 10 },
+      { kind: "up", time_ms: 4, button: 1, x: 10, y: 10 },
+      { kind: "down", time_ms: 5, button: 2, x: 20, y: 20 },
+      { kind: "up", time_ms: 6, button: 2, x: 20, y: 20 },
+
+      // Right Control is still held: this must remain a chord.
+      { kind: "key_down", time_ms: 7, key_code: 40 },
+      { kind: "key_up", time_ms: 8, key_code: 40 },
+      { kind: "key_up", time_ms: 9, key_code: 62 },
+    ];
+
+    const bounded = boundInteractions(events, 8);
+
+    expect(bounded).toContain(events[7]);
+    expect(bounded).toContain(events[8]);
+  });
 
   it("drops a later plain press as a whole pair after an auto-repeated chord", () => {
     // Auto-repeat presses the chord key again with no release between, so
