@@ -132,6 +132,10 @@ its referenced screenshots and video. Gemini CLI users can install the same
 public-domain (CC0) spec and an MIT validator, so any tool can write it and
 any agent can read it.
 
+See the [annotated AREC walkthrough](docs/arec-walkthrough.md) for a
+section-by-section tour of a
+[sample `recording.arec`](docs/examples/sample/recording.arec).
+
 ## What Clipy is
 
 <img src=".github/assets/bug-recording.png" alt="Clipy recording a checkout bug in Chrome, with the camera bubble and drawing tools">
