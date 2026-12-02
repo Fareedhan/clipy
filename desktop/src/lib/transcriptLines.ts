@@ -48,9 +48,16 @@ function join(line: string, token: string): string {
  * full-width glyph occupies about two Latin ones, so counting them equally
  * would let a Japanese line run to four wrapped rows instead of two.
  */
+const WIDE_GLYPH =
+  /[\u1100-\u11FF\u2E80-\u303F\u3040-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+const COMBINING_MARK = /\p{M}/u;
+
 function width(text: string): number {
   let total = 0;
-  for (const char of text) total += NO_SPACE_SCRIPT.test(char) ? 2 : 1;
+  for (const char of text) {
+    if (COMBINING_MARK.test(char)) continue; // marks take no room: 0
+    total += WIDE_GLYPH.test(char) ? 2 : 1;
+  }
   return total;
 }
 
