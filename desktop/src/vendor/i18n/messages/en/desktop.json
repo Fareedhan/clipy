@@ -82,6 +82,8 @@
       "dontAllow": "Don't Allow"
     },
     "errors": {
+      "recordingFileMissing": "Clipy couldn't find this recording file. It may have been moved or deleted.",
+      "revealRecordingFileFailed": "Clipy couldn't show the recording file. Try again.",
       "notSignedIn": "Not signed in",
       "offline": "You're offline. Connect to the internet and try again.",
       "offlineRecover": "You're offline. Connect to the internet and try Recover again.",
