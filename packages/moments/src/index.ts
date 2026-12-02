@@ -208,6 +208,8 @@ function clipSegment<T>(segment: T): T {
 }
 
 export async function planMoments(input: LocalMomentInput, options: PlanOptions = {}): Promise<PlanResult> {
+  const signal = options.signal ?? new AbortController().signal;
+  signal.throwIfAborted();
   const raw = input as { interactions?: unknown; transcript?: unknown };
   let bounded = input;
   if (Array.isArray(raw.interactions) && raw.interactions.length > MAX_PLANNER_INTERACTIONS) {
@@ -218,16 +220,17 @@ export async function planMoments(input: LocalMomentInput, options: PlanOptions 
   }
   const parsed = localMomentInput.parse(bounded);
   const provider = options.provider ?? null;
-  const signal = options.signal ?? new AbortController().signal;
   try {
     // Scoped to this call, so concurrent calls with different providers are safe.
     const { result: plan, modelAnswers } = await runWithModelProvider(provider, () => planLocalMoments(parsed, signal));
+    signal.throwIfAborted();
     // "rules+model" only when a model's answer went into the plan: with an
     // empty transcript the model is never asked, whatever is configured.
     return { plan, planner: modelAnswers > 0 ? "rules+model" : "rules" };
   } catch (error) {
     if (!provider || options.onModelFailure !== "rules" || signal.aborted) throw error;
     const { result: plan } = await runWithModelProvider(null, () => planLocalMoments(parsed, signal));
+    signal.throwIfAborted();
     return { plan, planner: "rules", modelFallback: String(describePlannerError(error).kind ?? "error") };
   }
 }

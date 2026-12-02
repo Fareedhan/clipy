@@ -464,6 +464,22 @@ describe("planMoments when the provider fails", () => {
   });
 });
 
+describe("planner cancellation without a model request", () => {
+  it.each([false, true])("rejects an already-aborted rules plan (speech included: %s)", async (withSpeech) => {
+    const input = payload();
+    if (!withSpeech) input.transcript = [];
+    const reason = new Error("cancelled by the caller");
+    await expect(planMoments(input, { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+  });
+
+  it("rejects when a rules plan is cancelled before its result is returned", async () => {
+    const controller = new AbortController();
+    const pending = planMoments({ ...payload(), transcript: [] }, { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toBe(controller.signal.reason);
+  });
+});
+
 describe("long captures", () => {
   // A 10-minute take: the pointer sampled at 20 Hz, plus clicks and a held key.
   function tenMinutes(): LocalMomentInput["interactions"] {
