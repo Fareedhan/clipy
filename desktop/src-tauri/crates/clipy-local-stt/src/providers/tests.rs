@@ -688,14 +688,16 @@ fn assemblyai_gives_up_at_the_deadline_while_polling_or_waiting() {
     // A short poll interval leaves a pending poll at the deadline; a long one
     // puts the deadline before the next poll, which is then never sent.
     for (poll_ms, polls) in [(10, 1), (5_000, 0)] {
-        // Every status poll takes 2 s to answer: a slow or stalled server.
+        // Every status poll takes 10 s to answer: a slow or stalled server.
+        // Nothing waits for the answer, so the long stall costs the suite no
+        // time and lets the limit below leave room for a busy CI runner.
         let server = TestServer::start(|r| match (r.method.as_str(), r.url.as_str()) {
             ("POST", "/v2/upload") => Reply::json(200, json!({ "upload_url": "u" })),
             ("POST", "/v2/transcript") => {
                 Reply::json(200, json!({ "id": "j", "status": "queued" }))
             }
             _ => {
-                std::thread::sleep(Duration::from_secs(2));
+                std::thread::sleep(Duration::from_secs(10));
                 Reply::json(200, json!({ "id": "j", "status": "processing" }))
             }
         });
@@ -710,8 +712,10 @@ fn assemblyai_gives_up_at_the_deadline_while_polling_or_waiting() {
         let e =
             assemblyai::transcribe(&input, KEY, None, Some(&server.base()), &limits).unwrap_err();
         let took = started.elapsed();
+        // The clock also covers the upload and the submission before the
+        // deadline starts; 3 s still proves the stalled poll was cut off.
         assert!(
-            took < Duration::from_secs(1),
+            took < Duration::from_secs(3),
             "a 300 ms deadline took {took:?}"
         );
         assert_eq!(
