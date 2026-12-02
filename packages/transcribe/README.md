@@ -52,7 +52,9 @@ Models are not downloaded automatically by this package. The application or CLI 
 - Verifies downloaded files using their pinned SHA-256 checksums.
 - Stages the model in a temporary directory.
 - Installs it only after all required files have been verified.
-- If the download fails or is cancelled, the incomplete staging directory is removed.
+- If the connection drops, run the download again with the same model directory. Verified files are reused
+  and a partially downloaded file resumes when the server supports range requests.
+- Cancelling an active download, a checksum mismatch, or an oversized download removes the staging directory.
 - If the model is already installed, it returns the existing model directory.
 
 `modelStatus(model)` checks whether a model is installed and returns:
