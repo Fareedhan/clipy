@@ -820,6 +820,18 @@
       "menuLabel": "Microphone",
       "disconnected": "{name} is disconnected. Using the system default until it is back."
     },
+    "micPrompt": {
+      "title": "No working microphone",
+      "startWithoutMic": "Start without microphone",
+      "chooseMic": "Choose microphone",
+      "cancel": "Cancel",
+      "reasons": {
+        "off": "Your microphone is turned off. Start a silent take or choose a microphone first.",
+        "permissionDenied": "Microphone access is turned off in System Settings. Allow access to record your voice, or start without a microphone.",
+        "noDevice": "No microphone is connected. Connect one to record your voice, or start without a microphone.",
+        "deviceUnavailable": "{name} is unavailable. Reconnect it, choose another microphone, or start without one."
+      }
+    },
     "upload": {
       "failedSaved": "Upload failed. The recording file is saved on this Mac.",
       "failedSavedError": "Upload failed: {error}. The recording file is saved on this Mac.",
