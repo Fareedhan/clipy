@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use super::http::{client, request_json, sleep, upload_body};
 use super::{engine_name, AudioInput};
-use crate::chunking::{group_words_into_segments, to_timeline_within, RelativeSegment, TimedWord};
+use crate::chunking::{group_words_for_language, to_timeline_within, RelativeSegment, TimedWord};
 use crate::error::{ProviderError, Result, SttError};
 use crate::util::{join_url, urlencode};
 use crate::Transcript;
@@ -39,6 +39,7 @@ struct Job {
     id: String,
     status: String,
     language_code: Option<String>,
+    text: Option<String>,
     words: Option<Vec<Timed>>,
     utterances: Option<Vec<Timed>>,
 }
@@ -146,7 +147,7 @@ pub(crate) fn transcribe(
                     text: w.text,
                 })
                 .collect();
-            group_words_into_segments(&words, " ")
+            group_words_for_language(&words, job.language_code.as_deref(), job.text.as_deref())
         }
     };
     Ok(Transcript {
