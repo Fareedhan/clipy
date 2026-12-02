@@ -361,8 +361,9 @@ export function wavFromPcm(pcm: Buffer, sampleRate = SAMPLE_RATE): Buffer {
 /** Cut [startSec, startSec + durSec) out of a 16-bit mono WAV as its own WAV file in memory. */
 export async function readWavSlice(path: string, info: WavInfo, startSec: number, durSec: number): Promise<Buffer> {
   const frame = info.channels * (info.bitsPerSample / 8);
-  const startByte = Math.min(info.dataBytes, Math.max(0, Math.round(startSec * info.sampleRate)) * frame);
-  const endByte = Math.min(info.dataBytes, Math.round((startSec + durSec) * info.sampleRate) * frame);
+  const wholeFrameBytes = info.dataBytes - (info.dataBytes % frame);
+  const startByte = Math.min(wholeFrameBytes, Math.max(0, Math.round(startSec * info.sampleRate)) * frame);
+  const endByte = Math.min(wholeFrameBytes, Math.round((startSec + durSec) * info.sampleRate) * frame);
   const len = Math.max(0, endByte - startByte);
   const pcm = Buffer.alloc(len);
   const fh = await open(path, "r");
