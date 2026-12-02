@@ -1,6 +1,8 @@
 //! Any OpenAI-compatible `/audio/transcriptions` endpoint: OpenAI
 //! (`whisper-1`, `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`), Groq
-//! (`whisper-large-v3-turbo`), or a self-hosted server speaking the same API.
+//! (`whisper-large-v3-turbo`), OpenRouter (`openai/whisper-large-v3-turbo`
+//! and the other transcription models it routes to), or a self-hosted server
+//! speaking the same API.
 //! Models that offer it request `response_format=verbose_json` with segment
 //! timestamps; `gpt-4o-*-transcribe` and `gpt-transcribe` only accept
 //! `response_format=json` and come back as one segment per piece, trimmed
@@ -25,6 +27,13 @@ pub const GROQ_BASE_URL: &str = "https://api.groq.com/openai/v1";
 pub const GROQ_DEFAULT_MODEL: &str = "whisper-large-v3-turbo";
 /// OpenAI rejects uploads over 25 MB; stay under it with room for the form.
 pub const OPENAI_MAX_UPLOAD_BYTES: u64 = 24 * 1024 * 1024;
+/// OpenRouter's speech-to-text endpoint, which takes OpenAI's multipart form
+/// and model ids with a provider prefix.
+pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
+pub const OPENROUTER_DEFAULT_MODEL: &str = "openai/whisper-large-v3-turbo";
+/// OpenRouter gives the upstream provider 60 seconds per request, so pieces
+/// are kept to about two and a half minutes of audio (6 MB of 16 kHz WAV).
+pub const OPENROUTER_MAX_UPLOAD_BYTES: u64 = 6 * 1024 * 1024;
 
 const PROVIDER: &str = "openai-compatible";
 
@@ -45,12 +54,34 @@ struct Seg {
 /// OpenAI's `gpt-4o-*-transcribe` and `gpt-transcribe` models reject
 /// `verbose_json` and `timestamp_granularities[]`; they only accept `json`
 /// and return `{ "text": "..." }` with no `segments` array.
+///
+/// Through OpenRouter a few other models answer in `json` only too (its
+/// `/audio/transcriptions/models` list, 2026-12-02): Microsoft MAI Transcribe
+/// 1.5, Google Chirp 3, Meta Muse Voice and the 2507 Voxtral models.
 fn supports_verbose_json(model: &str) -> bool {
     let base = model.trim().rsplit('/').next().unwrap_or("");
     let name = base.to_ascii_lowercase();
     let gpt4o_transcribe = name.starts_with("gpt-4o-") && name.contains("-transcribe");
     let gpt_transcribe = name == "gpt-transcribe" || name.starts_with("gpt-transcribe-");
-    !(gpt4o_transcribe || gpt_transcribe)
+    let json_only_elsewhere = name == "mai-transcribe-1.5"
+        || name.starts_with("chirp-")
+        || name.starts_with("muse-voice-transcribe")
+        || (name.starts_with("voxtral-") && name.contains("-2507"));
+    !(gpt4o_transcribe || gpt_transcribe || json_only_elsewhere)
+}
+
+/// The largest upload for `base_url`: OpenRouter's per-request time limit
+/// makes its pieces shorter than OpenAI's size limit would.
+pub(crate) fn max_upload_bytes_for(base_url: &str) -> Option<u64> {
+    let host = base_url
+        .split("://")
+        .nth(1)
+        .unwrap_or(base_url)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    (host == "openrouter.ai").then_some(OPENROUTER_MAX_UPLOAD_BYTES)
 }
 
 /// Leading and trailing silence spans for one 16 kHz 16-bit mono WAV built by
@@ -208,6 +239,12 @@ mod tests {
             "gpt-4o-mini-transcribe-2025-12-15",
             "gpt-transcribe",
             "openai/gpt-4o-transcribe",
+            "openai/gpt-transcribe",
+            "microsoft/mai-transcribe-1.5",
+            "google/chirp-3",
+            "meta/muse-voice-transcribe-1.0",
+            "mistralai/voxtral-mini-3b-2507",
+            "mistralai/voxtral-small-24b-2507-stt",
         ] {
             assert!(!supports_verbose_json(json_only), "{json_only}");
         }
@@ -216,9 +253,36 @@ mod tests {
             "whisper-large-v3-turbo",
             "whisper-large-v3",
             "distil-whisper-large-v3-en",
+            OPENROUTER_DEFAULT_MODEL,
+            "openai/whisper-1",
+            "deepgram/nova-3",
+            "elevenlabs/scribe-v2",
+            "mistralai/voxtral-mini-transcribe",
+            "microsoft/mai-transcribe-2",
         ] {
             assert!(supports_verbose_json(verbose), "{verbose}");
         }
+    }
+
+    #[test]
+    fn openrouter_gets_shorter_pieces() {
+        assert_eq!(
+            max_upload_bytes_for(OPENROUTER_BASE_URL),
+            Some(OPENROUTER_MAX_UPLOAD_BYTES)
+        );
+        assert_eq!(
+            max_upload_bytes_for("https://OpenRouter.ai/api/v1/"),
+            Some(OPENROUTER_MAX_UPLOAD_BYTES)
+        );
+        assert_eq!(max_upload_bytes_for(OPENAI_BASE_URL), None);
+        assert_eq!(max_upload_bytes_for(GROQ_BASE_URL), None);
+        assert_eq!(
+            max_upload_bytes_for("https://openrouter.ai.example.com/v1"),
+            None
+        );
+        // About two and a half minutes of 16 kHz mono 16-bit audio per piece.
+        let max_sec = super::max_sec_for_bytes(OPENROUTER_MAX_UPLOAD_BYTES);
+        assert!((150.0..=200.0).contains(&max_sec), "{max_sec}");
     }
 
     #[test]

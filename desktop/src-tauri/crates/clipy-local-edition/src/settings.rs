@@ -112,13 +112,18 @@ pub enum TranscriptionKind {
     ElevenLabs,
     #[serde(rename = "gemini")]
     Gemini,
+    /// OpenRouter's speech-to-text endpoint, which routes to Whisper,
+    /// Deepgram, ElevenLabs and other transcription models.
+    #[serde(rename = "openrouter")]
+    OpenRouter,
     /// No transcript.
     #[serde(rename = "none")]
     None,
 }
 
 impl TranscriptionKind {
-    pub const PROVIDERS: [TranscriptionKind; 6] = [
+    pub const PROVIDERS: [TranscriptionKind; 7] = [
+        TranscriptionKind::OpenRouter,
         TranscriptionKind::OpenAi,
         TranscriptionKind::Groq,
         TranscriptionKind::Deepgram,
@@ -138,6 +143,7 @@ impl TranscriptionKind {
             TranscriptionKind::AssemblyAi => "assemblyai",
             TranscriptionKind::ElevenLabs => "elevenlabs",
             TranscriptionKind::Gemini => "gemini",
+            TranscriptionKind::OpenRouter => "openrouter",
             TranscriptionKind::None => "none",
         }
     }
@@ -156,6 +162,7 @@ impl TranscriptionKind {
             TranscriptionKind::AssemblyAi => "AssemblyAI",
             TranscriptionKind::ElevenLabs => "ElevenLabs",
             TranscriptionKind::Gemini => "Gemini",
+            TranscriptionKind::OpenRouter => "OpenRouter",
             _ => return None,
         })
     }
@@ -170,6 +177,7 @@ impl TranscriptionKind {
             TranscriptionKind::AssemblyAi => "api.assemblyai.com",
             TranscriptionKind::ElevenLabs => "api.elevenlabs.io",
             TranscriptionKind::Gemini => "generativelanguage.googleapis.com",
+            TranscriptionKind::OpenRouter => "openrouter.ai",
             _ => return None,
         })
     }
@@ -915,6 +923,7 @@ pub fn stt_config(
 ) -> Result<clipy_local_stt::ProviderConfig, String> {
     use clipy_local_stt::providers::{
         GROQ_BASE_URL, GROQ_DEFAULT_MODEL, OPENAI_BASE_URL, OPENAI_DEFAULT_MODEL,
+        OPENROUTER_BASE_URL, OPENROUTER_DEFAULT_MODEL,
     };
     use clipy_local_stt::ProviderConfig as Stt;
     let name = kind
@@ -953,6 +962,11 @@ pub fn stt_config(
             api_key,
             model,
             base_url: None,
+        },
+        TranscriptionKind::OpenRouter => Stt::OpenAiCompatible {
+            base_url: OPENROUTER_BASE_URL.into(),
+            api_key,
+            model: model.unwrap_or_else(|| OPENROUTER_DEFAULT_MODEL.into()),
         },
         _ => unreachable!("provider_name is Some only for providers"),
     })
@@ -995,7 +1009,7 @@ mod tests {
 
     all_variants!(Platform: Mac, Windows, Other);
     all_variants!(TranscriptionKind:
-        Apple, Local, OpenAi, Groq, Deepgram, AssemblyAi, ElevenLabs, Gemini, None,
+        Apple, Local, OpenAi, Groq, Deepgram, AssemblyAi, ElevenLabs, Gemini, OpenRouter, None,
     );
 
     fn save(value: Value) -> SaveLocalSettingsRequest {
@@ -1475,6 +1489,10 @@ mod tests {
             host(ELEVENLABS_BASE_URL)
         );
         assert_eq!(
+            TranscriptionKind::OpenRouter.provider_host().unwrap(),
+            host(OPENROUTER_BASE_URL)
+        );
+        assert_eq!(
             TranscriptionKind::Gemini.provider_host().unwrap(),
             host(GEMINI_BASE_URL)
         );
@@ -1510,6 +1528,36 @@ mod tests {
             Stt::OpenAiCompatible { model, .. } => assert_eq!(model, "gpt-4o-transcribe"),
             other => panic!("{other:?}"),
         }
+        // OpenRouter: its own endpoint, Whisper large v3 turbo unless the
+        // user names another of its transcription models.
+        match stt_config(TranscriptionKind::OpenRouter, None, Some("SECRET")).unwrap() {
+            Stt::OpenAiCompatible {
+                base_url, model, ..
+            } => {
+                assert_eq!(base_url, "https://openrouter.ai/api/v1");
+                assert_eq!(model, "openai/whisper-large-v3-turbo");
+            }
+            other => panic!("{other:?}"),
+        }
+        match stt_config(
+            TranscriptionKind::OpenRouter,
+            Some("deepgram/nova-3"),
+            Some("k"),
+        )
+        .unwrap()
+        {
+            Stt::OpenAiCompatible { model, .. } => assert_eq!(model, "deepgram/nova-3"),
+            other => panic!("{other:?}"),
+        }
+        assert!(!format!(
+            "{:?}",
+            stt_config(TranscriptionKind::OpenRouter, None, Some("SECRET")).unwrap()
+        )
+        .contains("SECRET"));
+        assert_eq!(
+            stt_config(TranscriptionKind::OpenRouter, None, None).unwrap_err(),
+            "OpenRouter needs an API key. Add it in Settings, then Retry."
+        );
         for kind in [
             TranscriptionKind::Deepgram,
             TranscriptionKind::AssemblyAi,

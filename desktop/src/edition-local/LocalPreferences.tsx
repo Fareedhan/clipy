@@ -79,6 +79,7 @@ const MAC_TRANSCRIPTION: TranscriptionOption[] = [
 const WINDOWS_TRANSCRIPTION: TranscriptionOption[] = [
   { value: "local:english-fast", label: "English, fast (download, about 104 MB)", provider: "" },
   { value: "local:multilingual", label: "All languages (download, about 161 MB)", provider: "" },
+  { value: "openrouter", label: "OpenRouter (your key)", provider: "OpenRouter" },
   { value: "openai", label: "OpenAI (your key)", provider: "OpenAI" },
   { value: "groq", label: "Groq (your key)", provider: "Groq" },
   { value: "deepgram", label: "Deepgram (your key)", provider: "Deepgram" },
