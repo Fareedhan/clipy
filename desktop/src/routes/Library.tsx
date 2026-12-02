@@ -112,12 +112,14 @@ function useSelectedId(onExternal: () => void): [string | null, (id: string) => 
   return [id, setId];
 }
 
-function useRows(): { rows: LocalLibraryRowDto[] | null; error: string | null; refresh: () => void } {
+export function useRows(): { rows: LocalLibraryRowDto[] | null; error: string | null; refresh: () => void } {
   const [rows, setRows] = useState<LocalLibraryRowDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
+  const scanning = useRef(false);
   const refresh = useCallback(() => {
     const mine = ++seq.current;
+    scanning.current = true;
     listLocalLibrary()
       .then((next) => {
         if (mine !== seq.current) return;
@@ -126,11 +128,18 @@ function useRows(): { rows: LocalLibraryRowDto[] | null; error: string | null; r
       })
       .catch((err) => {
         if (mine === seq.current) setError(String(err));
+      })
+      .finally(() => {
+        if (mine === seq.current) scanning.current = false;
       });
   }, []);
   useEffect(() => {
     refresh();
-    const timer = window.setInterval(refresh, POLL_MS);
+    const timer = window.setInterval(() => {
+      // A slow scan still needs to finish to populate the library. Another poll
+      // would supersede it before its response can be applied.
+      if (!scanning.current) refresh();
+    }, POLL_MS);
     window.addEventListener("focus", refresh);
     return () => {
       window.clearInterval(timer);
