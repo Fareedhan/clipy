@@ -3,7 +3,7 @@
 use reqwest::blocking::multipart::Form;
 use serde::Deserialize;
 
-use super::http::{client, file_part, request_json};
+use super::http::{client, file_part, request_json_retrying};
 use super::{engine_name, whole_piece_segment, AudioInput};
 use crate::chunking::{group_words_for_language, to_timeline_within, TimedWord};
 use crate::error::{ProviderError, Result};
@@ -39,22 +39,25 @@ pub(crate) fn transcribe(
     let model = model
         .filter(|m| !m.is_empty())
         .unwrap_or(ELEVENLABS_DEFAULT_MODEL);
-    let form = Form::new()
-        .text("model_id", model.to_string())
-        .part(
-            "file",
-            file_part(input.wav(), "audio.wav", "audio/wav", input.cancel)?,
-        )
-        .text("timestamps_granularity", "word")
-        .text("tag_audio_events", "false");
-    let req = client()?
-        .post(join_url(
-            base_url.unwrap_or(ELEVENLABS_BASE_URL),
-            "v1/speech-to-text",
-        ))
-        .header("xi-api-key", api_key)
-        .multipart(form);
-    let parsed: Answer = serde_json::from_value(request_json(PROVIDER, req, input.cancel)?)
+    let http = client()?;
+    let answer = request_json_retrying(PROVIDER, input.cancel, || {
+        let form = Form::new()
+            .text("model_id", model.to_string())
+            .part(
+                "file",
+                file_part(input.wav(), "audio.wav", "audio/wav", input.cancel)?,
+            )
+            .text("timestamps_granularity", "word")
+            .text("tag_audio_events", "false");
+        Ok(http
+            .post(join_url(
+                base_url.unwrap_or(ELEVENLABS_BASE_URL),
+                "v1/speech-to-text",
+            ))
+            .header("xi-api-key", api_key)
+            .multipart(form))
+    })?;
+    let parsed: Answer = serde_json::from_value(answer)
         .map_err(|_| ProviderError::new(PROVIDER, Some(200), Some("unexpected answer shape")))?;
     // A transcript has its text or its words (even when empty). An answer with
     // neither, such as a gateway's error object, is not "no speech".

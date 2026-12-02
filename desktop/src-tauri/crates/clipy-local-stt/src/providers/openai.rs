@@ -11,7 +11,7 @@
 use reqwest::blocking::multipart::Form;
 use serde::Deserialize;
 
-use super::http::{client, file_part, request_json};
+use super::http::{client, file_part, request_json_retrying};
 use super::{
     engine_name, max_sec_for_bytes, run_in_pieces, whole_piece_segment, AudioInput, PieceOutput,
 };
@@ -160,21 +160,23 @@ pub(crate) fn transcribe(
     let response_format = if verbose { "verbose_json" } else { "json" };
     let (segments, language, gaps) = run_in_pieces(input, target_sec, max_sec, |wav, dur_sec| {
         let silences = edge_silences_from_wav(&wav);
-        let mut form = Form::new()
-            .part(
-                "file",
-                file_part(wav, "audio.wav", "audio/wav", input.cancel)?,
-            )
-            .text("model", model.to_string())
-            .text("response_format", response_format);
-        if verbose {
-            form = form.text("timestamp_granularities[]", "segment");
-        }
-        let mut req = http.post(&url).multipart(form);
-        if !api_key.is_empty() {
-            req = req.bearer_auth(api_key);
-        }
-        let raw = request_json(PROVIDER, req, input.cancel)?;
+        let raw = request_json_retrying(PROVIDER, input.cancel, || {
+            let mut form = Form::new()
+                .part(
+                    "file",
+                    file_part(wav.clone(), "audio.wav", "audio/wav", input.cancel)?,
+                )
+                .text("model", model.to_string())
+                .text("response_format", response_format);
+            if verbose {
+                form = form.text("timestamp_granularities[]", "segment");
+            }
+            let mut req = http.post(&url).multipart(form);
+            if !api_key.is_empty() {
+                req = req.bearer_auth(api_key);
+            }
+            Ok(req)
+        })?;
         let parsed: VerboseJson = serde_json::from_value(raw).map_err(|_| {
             ProviderError::new(PROVIDER, Some(200), Some("unexpected answer shape"))
         })?;

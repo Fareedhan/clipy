@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use super::http::{client, request_json, sleep, upload_body};
+use super::http::{client, request_json, request_json_retrying, sleep, upload_body};
 use super::{engine_name, AudioInput};
 use crate::chunking::{group_words_for_language, to_timeline_within, RelativeSegment, TimedWord};
 use crate::error::{ProviderError, Result, SttError};
@@ -79,27 +79,29 @@ pub(crate) fn transcribe(
     let base = base_url.unwrap_or(ASSEMBLYAI_BASE_URL);
     let http = client()?;
 
-    let req = http
-        .post(join_url(base, "v2/upload"))
-        .header("authorization", api_key)
-        .header("Content-Type", "application/octet-stream")
-        .body(upload_body(input.wav(), input.cancel));
-    let up: Upload =
-        serde_json::from_value(request_json(PROVIDER, req, input.cancel)?).map_err(|_| {
-            ProviderError::new(PROVIDER, Some(200), Some("upload answer had no upload_url"))
-        })?;
+    let uploaded = request_json_retrying(PROVIDER, input.cancel, || {
+        Ok(http
+            .post(join_url(base, "v2/upload"))
+            .header("authorization", api_key)
+            .header("Content-Type", "application/octet-stream")
+            .body(upload_body(input.wav(), input.cancel)))
+    })?;
+    let up: Upload = serde_json::from_value(uploaded).map_err(|_| {
+        ProviderError::new(PROVIDER, Some(200), Some("upload answer had no upload_url"))
+    })?;
 
     let mut body = serde_json::json!({ "audio_url": up.upload_url, "language_detection": true });
     if let Some(m) = model.filter(|m| !m.is_empty()) {
         body["speech_models"] = serde_json::json!([m]);
     }
-    let req = http
-        .post(join_url(base, "v2/transcript"))
-        .header("authorization", api_key)
-        .header("Content-Type", "application/json")
-        .body(body.to_string());
-    let mut job: Job = serde_json::from_value(request_json(PROVIDER, req, input.cancel)?)
-        .map_err(|_| shape_error())?;
+    let created = request_json_retrying(PROVIDER, input.cancel, || {
+        Ok(http
+            .post(join_url(base, "v2/transcript"))
+            .header("authorization", api_key)
+            .header("Content-Type", "application/json")
+            .body(body.to_string()))
+    })?;
+    let mut job: Job = serde_json::from_value(created).map_err(|_| shape_error())?;
 
     // The deadline holds across the waits and the polls: a status request
     // gets only the time that is left, not the client's own hour.
