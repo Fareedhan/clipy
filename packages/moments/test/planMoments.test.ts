@@ -631,6 +631,24 @@ describe("long typing sessions", () => {
   });
 });
 
+it("keeps an auto-repeated plain key and its release together when thinning", () => {
+  const events: LocalMomentInput["interactions"] = [
+    { kind: "key_down", time_ms: 0, key_code: 40 },
+    { kind: "key_down", time_ms: 1, key_code: 40 }, // auto-repeat, not a second press
+    { kind: "key_up", time_ms: 2, key_code: 40 },
+    { kind: "key_down", time_ms: 3, key_code: 40 }, // a later press of the same key
+    { kind: "key_up", time_ms: 4, key_code: 40 },
+  ];
+
+  expect(boundInteractions(events, 3)).toEqual(events.slice(0, 3));
+  for (let limit = 1; limit < events.length; limit++) {
+    const kept = new Set(boundInteractions(events, limit));
+    expect(kept.has(events[0])).toBe(kept.has(events[1]));
+    expect(kept.has(events[1])).toBe(kept.has(events[2]));
+    expect(kept.has(events[3])).toBe(kept.has(events[4]));
+  }
+});
+
 describe("Control chords when the edges are thinned", () => {
   type Event = LocalMomentInput["interactions"][number];
   const CONTROL = 59;
