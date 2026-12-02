@@ -597,6 +597,92 @@ fn assemblyai_reports_a_failed_job() {
     assert_no_secret(&e);
 }
 
+/// A server whose status polls answer `replies` in turn (a number is that HTTP
+/// status, "completed" the finished job), counting the polls.
+fn assemblyai_poll_server(replies: Vec<serde_json::Value>) -> (TestServer, Arc<AtomicUsize>) {
+    let polls = Arc::new(AtomicUsize::new(0));
+    let p = polls.clone();
+    let server = TestServer::start(move |r| match (r.method.as_str(), r.url.as_str()) {
+        ("POST", "/v2/upload") => Reply::json(200, json!({ "upload_url": "u" })),
+        ("POST", "/v2/transcript") => Reply::json(200, json!({ "id": "j", "status": "queued" })),
+        _ => {
+            let n = p.fetch_add(1, Ordering::SeqCst);
+            let reply = replies.get(n).or(replies.last()).cloned().unwrap();
+            match reply {
+                serde_json::Value::Number(status) => {
+                    Reply::json(status.as_u64().unwrap() as u16, json!({ "error": "BODY" }))
+                }
+                serde_json::Value::String(s) if s == "completed" => Reply::json(
+                    200,
+                    json!({ "id": "j", "status": "completed",
+                    "utterances": [{ "text": "Recovered.", "start": 0, "end": 800 }] }),
+                ),
+                _ => Reply::json(200, json!({ "id": "j", "status": "processing" })),
+            }
+        }
+    });
+    (server, polls)
+}
+
+fn assemblyai_poll(server: &TestServer) -> Result<Transcript, SttError> {
+    let pcm = audio(1.0, &[]);
+    let cancel = CancelToken::new();
+    let input = AudioInput::new(&pcm, &cancel);
+    let limits = assemblyai::Limits {
+        poll_interval: Duration::from_millis(5),
+        timeout: Duration::from_secs(10),
+    };
+    assemblyai::transcribe(&input, KEY, None, Some(&server.base()), &limits)
+}
+
+#[test]
+fn assemblyai_survives_transient_poll_errors_and_resets_the_streak_after_a_good_poll() {
+    // An hour-long job is polled hundreds of times; one 502 must not lose it.
+    let replies = vec![
+        json!(503),
+        json!(429),
+        json!("processing"),
+        json!(502),
+        json!(502),
+        json!(502),
+        json!(502),
+        json!("completed"),
+    ];
+    let count = replies.len();
+    let (server, polls) = assemblyai_poll_server(replies);
+    let t = assemblyai_poll(&server).unwrap();
+    assert_eq!(
+        t.segments,
+        vec![Segment {
+            start_ms: 0,
+            end_ms: 800,
+            text: "Recovered.".into()
+        }]
+    );
+    assert_eq!(polls.load(Ordering::SeqCst), count);
+}
+
+#[test]
+fn assemblyai_fails_at_once_on_a_non_transient_poll_error() {
+    let (server, polls) = assemblyai_poll_server(vec![json!(401)]);
+    let e = assemblyai_poll(&server).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "assemblyai transcription failed (HTTP 401): check the API key"
+    );
+    assert_no_secret(&e);
+    assert_eq!(polls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn assemblyai_fails_once_transient_poll_errors_in_a_row_reach_the_limit() {
+    let (server, polls) = assemblyai_poll_server(vec![json!(500)]);
+    let e = assemblyai_poll(&server).unwrap_err();
+    assert_eq!(e.to_string(), "assemblyai transcription failed (HTTP 500)");
+    assert_no_secret(&e);
+    assert_eq!(polls.load(Ordering::SeqCst), 5);
+}
+
 #[test]
 fn assemblyai_gives_up_at_the_deadline_while_polling_or_waiting() {
     // A short poll interval leaves a pending poll at the deadline; a long one

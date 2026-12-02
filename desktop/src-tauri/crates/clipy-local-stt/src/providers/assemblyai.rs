@@ -52,6 +52,19 @@ struct Timed {
     end: f64,
 }
 
+/// Status polls that may fail in a row before the job is given up
+/// (`MAX_POLL_FAILURES` in packages/transcribe/src/providers/http.ts).
+const MAX_POLL_FAILURES: usize = 5;
+
+/// A failure that may pass if the same poll is sent again: no answer at all,
+/// a timeout, a rate limit or a server error (`isTransientProviderError`).
+fn is_transient(e: &ProviderError) -> bool {
+    match e.status {
+        None => true,
+        Some(status) => status == 408 || status == 429 || (500..600).contains(&status),
+    }
+}
+
 fn shape_error() -> ProviderError {
     ProviderError::new(PROVIDER, Some(200), Some("unexpected answer shape"))
 }
@@ -98,6 +111,7 @@ pub(crate) fn transcribe(
             Some("timed out waiting for the transcript"),
         ))
     };
+    let mut poll_failures = 0;
     while job.status != "completed" {
         if job.status == "error" {
             return Err(ProviderError::new(
@@ -119,12 +133,23 @@ pub(crate) fn transcribe(
             .get(join_url(base, &path))
             .header("authorization", api_key)
             .timeout(left - limits.poll_interval);
-        job = match request_json(PROVIDER, req, input.cancel) {
-            Ok(answer) => serde_json::from_value(answer).map_err(|_| shape_error())?,
+        let answer = match request_json(PROVIDER, req, input.cancel) {
+            Ok(answer) => answer,
             // A poll that fails at the deadline was cut off by it.
             Err(SttError::Provider(_)) if Instant::now() >= deadline => return Err(timed_out()),
+            // A long job is polled many times: one 502 or dropped connection
+            // must not lose it. Poll again, up to MAX_POLL_FAILURES in a row.
+            Err(SttError::Provider(e)) if is_transient(&e) => {
+                poll_failures += 1;
+                if poll_failures >= MAX_POLL_FAILURES {
+                    return Err(e.into());
+                }
+                continue;
+            }
             Err(e) => return Err(e),
         };
+        poll_failures = 0;
+        job = serde_json::from_value(answer).map_err(|_| shape_error())?;
     }
 
     let segments: Vec<RelativeSegment> = match job.utterances {
