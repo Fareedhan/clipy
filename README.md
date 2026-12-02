@@ -369,6 +369,8 @@ take an agent starts asks for your consent in the app.
 so nothing leaves your machine and no key is needed. It prints each moment's
 time, source and caption (the planner calls the caption `reason`).
 
+You need Node.js 20.19 or newer and pnpm. Run the commands from the repository root.
+
 ```bash
 pnpm install
 pnpm build
