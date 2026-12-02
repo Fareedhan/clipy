@@ -213,6 +213,20 @@ describe("downloadModel", () => {
     expect(server.requests.length).toBe(requests);
   });
 
+  it("reports a marked model as uninstalled when a required file is a directory", async () => {
+    pointMultilingualAtServer();
+    const root = tempDir();
+    const dir = await downloadModel("multilingual", { modelDir: root });
+    const encoder = join(dir, "encoder.int8.onnx");
+    unlinkSync(encoder);
+    mkdirSync(encoder);
+    expect(modelStatus("multilingual", root).installed).toBe(false);
+
+    await downloadModel("multilingual", { modelDir: root });
+    expect(modelStatus("multilingual", root).installed).toBe(true);
+    expect(readFileSync(encoder, "utf8")).toBe("enc-bytes");
+  });
+
   it("repairs a marked install even when the damaged file has the expected size", async () => {
     pointMultilingualAtServer();
     const root = tempDir();
