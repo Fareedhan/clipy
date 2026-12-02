@@ -222,6 +222,22 @@ describe("env vars override the file", () => {
 });
 
 describe("transcription presets", () => {
+  it.each(["openai", "groq", "deepgram", "assemblyai", "elevenlabs", "gemini", "revai"] as const)(
+    "gets the key for a saved %s provider from the environment without saving it",
+    (kind) => {
+      saveConfig({ transcription: { kind, model: "configured-model" } }, env);
+      const override = { ...env, CLIPY_TRANSCRIBE_API_KEY: "fixture-env-key" };
+      expect(loadConfig(override).transcription).toMatchObject({
+        kind: kind === "openai" || kind === "groq" ? "openai-compatible" : kind,
+        model: "configured-model",
+        apiKey: "fixture-env-key",
+      });
+      expect(explainConfig(override).transcription.apiKey).toBe("env:CLIPY_TRANSCRIBE_API_KEY");
+      expect(JSON.parse(readFileSync(file, "utf8")).transcription).toEqual({ kind, model: "configured-model" });
+      expect(errorOf(() => loadConfig(env)).message).toMatch(/needs an API key.*CLIPY_TRANSCRIBE_API_KEY/);
+    },
+  );
+
   it("maps OpenAI and Groq to their OpenAI-compatible endpoints", () => {
     const empty = { CLIPY_LOCAL_CONFIG: join(dir, "absent.json") };
     expect(loadConfig({ ...empty, CLIPY_TRANSCRIBE: "openai", CLIPY_TRANSCRIBE_API_KEY: "sk" }).transcription).toEqual({
