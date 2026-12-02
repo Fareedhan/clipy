@@ -1039,6 +1039,31 @@ describe("elevenlabs", () => {
     });
   });
 
+  it("keeps overlapping ElevenLabs word times on the final timeline", async () => {
+    server = await fakeServer((_req, res) => json(res, {
+      language_code: "eng",
+      words: [
+        { text: "Save", start: 0, end: 2.4, type: "word" },
+        { text: "it", start: 0.5, end: 0.8, type: "word" },
+        { text: "now", start: 2.6, end: 2.8, type: "word" },
+      ],
+    }));
+
+    const result = await transcribeElevenLabs(await audioInput(3), { apiKey: KEY, baseUrl: server.url });
+    expect(result.segments).toEqual([
+      {
+        startMs: 0,
+        endMs: 2800,
+        text: "Save it now",
+        words: [
+          { startMs: 0, endMs: 2400, text: "Save" },
+          { startMs: 500, endMs: 800, text: "it" },
+          { startMs: 2600, endMs: 2800, text: "now" },
+        ],
+      },
+    ]);
+  });
+
   it("joins Japanese character tokens, including a literal space inside a Latin name", async () => {
     const text = "画面でAI Lab。";
     server = await fakeServer((_req, res) => json(res, {
@@ -2379,6 +2404,12 @@ describe("languageCode", () => {
     expect(languageCode(raw)).toBeUndefined();
   });
 });
+it.each(["constructor", "Constructor", "__proto__"])(
+  "does not treat prototype properties as language names: %s",
+  (raw) => {
+    expect(languageCode(raw)).toBeUndefined();
+  },
+);
 
 describe("one language form across engines", () => {
   it("normalises Gemini's language when the model answers with a name", async () => {
