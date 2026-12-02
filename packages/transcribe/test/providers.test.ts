@@ -139,6 +139,13 @@ describe("openai-compatible", () => {
     expect(r.language).toBeUndefined();
   });
 
+  it("keeps the transcript when language is null", async () => {
+    server = await fakeServer((_req, res) => json(res, { text: "ok", language: null, segments: [{ start: 0, end: 1, text: "ok" }] }));
+    const r = await transcribeOpenAICompatible(await audioInput(2), { baseUrl: server.url, apiKey: KEY, model: "whisper-1" });
+    expect(r.segments).toEqual([{ startMs: 0, endMs: 1000, text: "ok" }]);
+    expect(r.language).toBeUndefined();
+  });
+
   it.runIf(hasFfmpeg)("leaves language out of the transcribe() result when the name is unknown", async () => {
     server = await fakeServer((_req, res) => json(res, { language: "klingon", segments: [{ start: 0, end: 1, text: "ok" }] }));
     const media = join(tempDir(), "tone.wav");
@@ -550,6 +557,15 @@ describe("deepgram", () => {
     server = await fakeServer((_req, res) => json(res, { results: { channels: [{ alternatives: [{ words }] }] } }));
     const r = await transcribeDeepgram(await audioInput(3), { apiKey: KEY, baseUrl: server.url, language: "ja" });
     expect(r.segments.map(({ words: _words, ...segment }) => segment)).toEqual([{ startMs: 200, endMs: 2700, text: "まずGitHub Actionsを開く。" }]);
+  });
+
+  it("keeps the transcript when detected_language is null", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, { results: { channels: [{ detected_language: null }], utterances: [{ start: 0, end: 1, transcript: "ok" }] } }),
+    );
+    const r = await transcribeDeepgram(await audioInput(2), { apiKey: KEY, baseUrl: server.url });
+    expect(r.segments).toEqual([{ startMs: 0, endMs: 1000, text: "ok" }]);
+    expect(r.language).toBeUndefined();
   });
 
   it("reports HTTP errors safely", async () => {
@@ -1141,6 +1157,14 @@ describe("gemini", () => {
     expect(n).toBe(3);
     expect(r.language).toBe("en");
   });
+
+  it("keeps the transcript when language is null", async () => {
+    server = await fakeServer((_req, res) => json(res, reply({ language: null, segments: [{ start: 0, end: 1, text: "ok" }] })));
+    const r = await transcribeGemini(await audioInput(2), { apiKey: KEY, baseUrl: server.url });
+    expect(r.segments).toEqual([{ startMs: 0, endMs: 1000, text: "ok" }]);
+    expect(r.language).toBeUndefined();
+  });
+
   it("rejects an answer that is not the transcript format", async () => {
     server = await fakeServer((_req, res) => json(res, reply({ words: [SECRET_TEXT] })));
     const err = await transcribeGemini(await audioInput(1), { apiKey: KEY, baseUrl: server.url }).catch((e: Error) => e);

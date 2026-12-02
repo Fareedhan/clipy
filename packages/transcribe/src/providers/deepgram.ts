@@ -23,7 +23,7 @@ const Answer = z.object({
         .array(
           z
             .object({
-              detected_language: z.string().optional(),
+              detected_language: z.string().nullish(),
               alternatives: z.array(z.object({ transcript: z.string().optional(), words: z.array(Word).optional() }).passthrough()).optional(),
             })
             .passthrough(),
