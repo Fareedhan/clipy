@@ -56,6 +56,13 @@ pub(crate) fn transcribe(
         .multipart(form);
     let parsed: Answer = serde_json::from_value(request_json(PROVIDER, req, input.cancel)?)
         .map_err(|_| ProviderError::new(PROVIDER, Some(200), Some("unexpected answer shape")))?;
+    // A transcript has its text or its words (even when empty). An answer with
+    // neither, such as a gateway's error object, is not "no speech".
+    if parsed.text.is_none() && parsed.words.is_none() {
+        return Err(
+            ProviderError::new(PROVIDER, Some(200), Some("unexpected answer shape")).into(),
+        );
+    }
     // Words come with "spacing" and optional "audio_event" entries; keep timed
     // non-empty words and fall back to top-level text if none survive.
     let words: Vec<TimedWord> = parsed

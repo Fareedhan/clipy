@@ -178,6 +178,13 @@ pub(crate) fn transcribe(
         let parsed: VerboseJson = serde_json::from_value(raw).map_err(|_| {
             ProviderError::new(PROVIDER, Some(200), Some("unexpected answer shape"))
         })?;
+        // A transcript has its text or its segments (even when empty). An answer
+        // with neither, such as a gateway's error object, is not "no speech".
+        if parsed.text.is_none() && parsed.segments.is_none() {
+            return Err(
+                ProviderError::new(PROVIDER, Some(200), Some("unexpected answer shape")).into(),
+            );
+        }
         let segments = match parsed.segments {
             Some(segs) if !segs.is_empty() => segs
                 .into_iter()

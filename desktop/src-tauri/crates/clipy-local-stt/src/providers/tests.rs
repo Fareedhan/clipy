@@ -247,6 +247,80 @@ fn plain_text_answer_becomes_one_segment() {
     );
 }
 
+/// An HTTP 200 that carries no transcript at all: a gateway's error object, or
+/// nothing. It must fail, not pass as a recording with no speech.
+fn no_transcript_answers() -> Vec<serde_json::Value> {
+    vec![
+        json!({}),
+        json!({ "error": { "message": "BODY upstream unavailable" } }),
+        json!({ "language": "english", "segments": null }),
+    ]
+}
+
+#[test]
+fn openai_compatible_rejects_a_200_with_no_text_or_segments() {
+    for answer in no_transcript_answers() {
+        let server = TestServer::start(move |_| Reply::json(200, answer.clone()));
+        let pcm = audio(4.0, &[]);
+        let e = transcribe_with_provider(
+            &pcm,
+            &ProviderConfig::OpenAiCompatible {
+                base_url: server.base(),
+                api_key: KEY.into(),
+                model: "whisper-1".into(),
+            },
+            &CancelToken::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "openai-compatible transcription failed (HTTP 200): unexpected answer shape"
+        );
+        assert_no_secret(&e);
+    }
+}
+
+#[test]
+fn elevenlabs_rejects_a_200_with_no_text_or_words() {
+    for answer in no_transcript_answers() {
+        let server = TestServer::start(move |_| Reply::json(200, answer.clone()));
+        let pcm = audio(4.0, &[]);
+        let e = transcribe_with_provider(
+            &pcm,
+            &ProviderConfig::ElevenLabs {
+                api_key: KEY.into(),
+                model: None,
+                base_url: Some(server.base()),
+            },
+            &CancelToken::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "elevenlabs transcription failed (HTTP 200): unexpected answer shape"
+        );
+        assert_no_secret(&e);
+    }
+}
+
+#[test]
+fn an_empty_transcript_is_still_an_answer() {
+    // Silence really is answered with empty text: that is not an error.
+    let server = TestServer::start(|_| Reply::json(200, json!({ "text": "" })));
+    let pcm = audio(4.0, &[]);
+    let t = transcribe_with_provider(
+        &pcm,
+        &ProviderConfig::OpenAiCompatible {
+            base_url: server.base(),
+            api_key: KEY.into(),
+            model: "whisper-1".into(),
+        },
+        &CancelToken::new(),
+    )
+    .unwrap();
+    assert!(t.segments.is_empty());
+}
+
 #[test]
 fn http_errors_name_provider_and_status_only() {
     let server = TestServer::start(|r| {
