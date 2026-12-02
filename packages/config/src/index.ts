@@ -112,7 +112,7 @@ type StoredFile = StoredConfig & Record<string, unknown>;
 
 /** Character offset to "line L, column C", for a JSON error that must not quote the file. */
 function lineAndColumn(text: string, offset: number): string {
-  const before = text.slice(0, offset).split("\n");
+  const before = text.slice(0, offset).split(/\r\n|\r|\n/);
   return `line ${before.length}, column ${before[before.length - 1].length + 1}`;
 }
 
