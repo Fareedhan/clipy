@@ -477,7 +477,13 @@ fn take_title(markdown: &str) -> (Option<String>, String) {
     let mut out = Vec::new();
     for line in markdown.lines() {
         if title.is_none() && out.iter().all(|l: &&str| l.trim().is_empty()) {
-            if let Some(rest) = line.trim().strip_prefix("Title:") {
+            // "Title:" as asked, or bolded by the model: "**Title:**", "**Title**:".
+            let label = line
+                .trim()
+                .trim_start_matches('*')
+                .strip_prefix("Title")
+                .map(|rest| rest.trim_start_matches('*'));
+            if let Some(rest) = label.and_then(|rest| rest.strip_prefix(':')) {
                 let t = rest.trim().trim_matches('*').trim();
                 if !t.is_empty() {
                     title = Some(t.chars().take(120).collect());
@@ -961,6 +967,24 @@ mod tests {
             clean_answer("<think>hmm</think>\n```markdown\n## Summary\nX\n```"),
             "## Summary\nX"
         );
+    }
+
+    #[test]
+    fn the_title_is_read_with_or_without_bold_around_its_label() {
+        for answer in [
+            "Title: Pricing kickoff\n\n## Summary\nX",
+            "**Title:** Pricing kickoff\n\n## Summary\nX",
+            "**Title**: Pricing kickoff\n\n## Summary\nX",
+            "Title: **Pricing kickoff**\n\n## Summary\nX",
+        ] {
+            let (title, body) = take_title(answer);
+            assert_eq!(title.as_deref(), Some("Pricing kickoff"), "{answer:?}");
+            assert_eq!(body, "## Summary\nX", "{answer:?}");
+        }
+        // Only a label: a sentence that starts with the word stays.
+        let (title, body) = take_title("Titles were discussed.\n## Summary\nX");
+        assert_eq!(title, None);
+        assert!(body.starts_with("Titles were discussed."));
     }
 
     #[test]
