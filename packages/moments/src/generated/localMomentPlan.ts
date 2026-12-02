@@ -173,13 +173,18 @@ function projectV1(moments: readonly {
         moment: LocalMoment;
         spoken: boolean;
     }) => (m.spoken ? 0 : V1_GESTURE_PRIORITY[m.moment.source]);
-    const kept = [...moments]
-        .sort((a, b) => priority(a) - priority(b) || a.moment.frame_at_ms - b.moment.frame_at_ms)
-        .slice(0, LOCAL_V1_MOMENTS_MAX)
-        .map(m => m.moment)
-        .map(m => ({ timestamp_ms: m.frame_at_ms, reason: m.reason }))
-        .sort((a, b) => a.timestamp_ms - b.timestamp_ms);
-    return { moments: kept.filter((m, i) => i === 0 || m.timestamp_ms !== kept[i - 1].timestamp_ms) };
+    const ranked = [...moments].sort((a, b) => priority(a) - priority(b) || a.moment.frame_at_ms - b.moment.frame_at_ms);
+    const seen = new Set<number>();
+    const kept: Array<{ timestamp_ms: number; reason: string }> = [];
+    for (const { moment } of ranked) {
+        if (seen.has(moment.frame_at_ms))
+            continue;
+        seen.add(moment.frame_at_ms);
+        kept.push({ timestamp_ms: moment.frame_at_ms, reason: moment.reason });
+        if (kept.length === LOCAL_V1_MOMENTS_MAX)
+            break;
+    }
+    return { moments: kept.sort((a, b) => a.timestamp_ms - b.timestamp_ms) };
 }
 export interface LocalMomentPlanOptions {
     sourcePlatform?: 'mac' | 'extension';
