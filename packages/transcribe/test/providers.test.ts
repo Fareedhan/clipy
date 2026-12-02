@@ -682,6 +682,16 @@ describe("assemblyai", () => {
     expect(r.engine).toBe("assemblyai:universal");
   });
 
+  it.each([{ words: null }, { words: [] }])("keeps completed AssemblyAI text when word timing is $words", async ({ words }) => {
+    server = await fakeServer((req, res) => {
+      if (req.url === "/v2/upload") return json(res, { upload_url: "u" });
+      if (req.method === "POST") return json(res, { id: "t-text", status: "queued" });
+      return json(res, { id: "t-text", status: "completed", text: "Speech without word times.", words });
+    });
+    const result = await transcribeAssemblyAI(await audioInput(2), { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 });
+    expect(result.segments).toEqual([{ startMs: 0, endMs: 2000, text: "Speech without word times." }]);
+  });
+
   it("sends speaker_labels with an explicit language and labels utterances", async () => {
     server = await fakeServer((req, res) => {
       if (req.url === "/v2/upload") return json(res, { upload_url: "u" });
