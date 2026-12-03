@@ -791,6 +791,18 @@ async fn wait_for_words(dir: &Path, wait: Duration) -> Words {
     }
 }
 
+/// Starts loading the chosen model while the user is still talking, so the
+/// words come back without the model's load time after the key is let go.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn prewarm_model(app: &AppHandle) {
+    if let Some(model) = crate::transcription_models::chosen_model(app) {
+        tauri::async_runtime::spawn_blocking(move || {
+            let words = crate::transcription_dictionary::saved_prompt_words();
+            crate::transcription_models::prewarm(model, &words);
+        });
+    }
+}
+
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn notify(app: &AppHandle, body: &str) {
     use tauri_plugin_notification::NotificationExt;
@@ -1399,6 +1411,7 @@ mod mac {
     /// (`install` calls `recognize`). Returns the language Apple Speech
     /// transcribes in (for the English-only filler pass).
     async fn begin_dictation(app: &AppHandle) -> anyhow::Result<Option<String>> {
+        prewarm_model(app);
         let check_app = app.clone();
         let checks = tauri::async_runtime::spawn(async move {
             crate::local::preflight_new_recording(&check_app).await
@@ -2131,6 +2144,7 @@ mod win {
     /// A Local take of the display under the pointer, the saved mic forced
     /// on and system audio off (it would muddy the words), no countdown.
     async fn begin_show(app: &AppHandle) -> anyhow::Result<(String, PathBuf)> {
+        prewarm_model(app);
         crate::local::preflight_new_recording(app).await?;
         let settings = crate::commands::get_recording_settings(app.clone()).unwrap_or_default();
         let mut audio = settings.audio;
@@ -2185,15 +2199,23 @@ mod win {
     /// soon as it opens, so a release or Esc during the check stops the
     /// microphone at once.
     async fn begin_dictation(app: &AppHandle) -> anyhow::Result<()> {
+        prewarm_model(app);
         let check_app = app.clone();
         let checks = tauri::async_runtime::spawn(async move {
             crate::local::preflight_new_recording(&check_app).await
         });
         let settings = crate::commands::get_recording_settings(app.clone()).unwrap_or_default();
         let device = settings.audio.mic_device_id;
+        let model = SESSION.lock().as_ref().and_then(|session| session.model);
         let capture_app = app.clone();
         let capture = tauri::async_runtime::spawn_blocking(move || {
-            crate::dictation::start(&capture_app, device)
+            let words = crate::transcription_dictionary::saved_prompt_words();
+            let ahead = model.and_then(|model| {
+                crate::dictation::ahead::Ahead::start(model, words)
+                    .map_err(|error| tracing::warn!("dictation transcriber did not start: {error}"))
+                    .ok()
+            });
+            crate::dictation::start(&capture_app, device, ahead)
         })
         .await
         .map_err(|e| anyhow::anyhow!("dictation capture task: {e}"))??;
@@ -2382,9 +2404,10 @@ mod win {
         }
         let released = Instant::now();
         crate::dictation::pill::working(app);
-        let pcm = tauri::async_runtime::spawn_blocking(move || capture.stop())
-            .await
-            .unwrap_or_default();
+        let crate::dictation::Heard { pcm, ahead } =
+            tauri::async_runtime::spawn_blocking(move || capture.stop())
+                .await
+                .unwrap_or_default();
         let audio_ms = pcm.len() as u64 * 1000 / u64::from(crate::dictation::PCM_RATE);
         // The model chosen when the key went down, if it is still installed.
         let model = model
@@ -2394,10 +2417,18 @@ mod win {
             None => ModelHeard::NotChosen,
             Some(model) => {
                 let run = tauri::async_runtime::spawn_blocking(move || {
-                    let words = crate::transcription_dictionary::saved_prompt_words();
-                    let never = AtomicBool::new(false);
                     let started = Instant::now();
-                    let result = crate::transcription_models::transcribe(model, &pcm, &never, &words);
+                    let whole = |pcm: &[f32]| {
+                        let words = crate::transcription_dictionary::saved_prompt_words();
+                        crate::transcription_models::transcribe(model, pcm, &AtomicBool::new(false), &words)
+                    };
+                    let result = match ahead.filter(|ahead| ahead.model() == model) {
+                        Some(ahead) => ahead.finish(&pcm).or_else(|error| {
+                            tracing::warn!("dictation pieces failed, transcribing it whole: {error}");
+                            whole(&pcm)
+                        }),
+                        None => whole(&pcm),
+                    };
                     (result, started.elapsed())
                 })
                 .await;

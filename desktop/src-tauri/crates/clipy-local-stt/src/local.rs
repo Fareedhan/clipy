@@ -102,6 +102,25 @@ pub fn transcribe_local_with_words(
         &model_status(model, model_dir).dir,
         crate::models::ModelUse::Read,
     );
+    let (key, factory) = engine_for(model, model_dir, words)?;
+    cancel.check()?;
+    transcribe_pieces_with(pcm, model, factory, Some(&key), progress, cancel)
+}
+
+/// Starts loading `model` on a worker thread and keeps it warm, so a
+/// transcription that follows soon (a dictation still being spoken) skips
+/// the load. Returns at once; does nothing when the model is not installed.
+pub fn prewarm_local(model: LocalModelId, model_dir: Option<&Path>, words: &[String]) {
+    if let Ok((key, factory)) = engine_for(model, model_dir, words) {
+        warm::prewarm(key, factory);
+    }
+}
+
+fn engine_for(
+    model: LocalModelId,
+    model_dir: Option<&Path>,
+    words: &[String],
+) -> Result<(warm::Key, Factory)> {
     let status = model_status(model, model_dir);
     if !status.installed {
         let spec = model.spec();
@@ -117,7 +136,6 @@ pub fn transcribe_local_with_words(
             _ => "This build of Clipy has no local speech engine.".into(),
         }));
     }
-    cancel.check()?;
     let cores = thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
@@ -126,6 +144,11 @@ pub fn transcribe_local_with_words(
         words.to_vec()
     } else {
         Vec::new()
+    };
+    let key = warm::Key {
+        model,
+        dir: dir.clone(),
+        words: words.clone(),
     };
     let factory: Factory = if model == LocalModelId::WhisperSmall {
         // whisper.cpp is the heavier model and runs one piece at a time, so it
@@ -143,7 +166,136 @@ pub fn transcribe_local_with_words(
                 .map(|r| Box::new(RecognizerDecoder(r)) as Box<dyn Decoder>)
         })
     };
-    transcribe_pieces(pcm, model, factory, progress, cancel)
+    Ok((key, factory))
+}
+
+/// One loaded decoder kept between transcriptions. Building a recognizer
+/// loads the model into onnxruntime, 1.5 to 3 s on a laptop CPU, which was
+/// most of a short dictation's wait; decoding the words themselves takes a
+/// fraction of that. It is freed after `IDLE` unused.
+mod warm {
+    use super::{Factory, Worker};
+    use crate::models::LocalModelId;
+    use std::path::PathBuf;
+    use std::sync::{Mutex, MutexGuard, Once};
+    use std::time::{Duration, Instant};
+
+    const IDLE: Duration = Duration::from_secs(180);
+    const SWEEP: Duration = Duration::from_secs(15);
+
+    /// What a decoder was built from; it is reused only for the same.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(super) struct Key {
+        pub model: LocalModelId,
+        pub dir: PathBuf,
+        pub words: Vec<String>,
+    }
+
+    struct Slot {
+        key: Key,
+        idle: Option<Worker>,
+        /// Transcriptions running with this key.
+        users: usize,
+        last_used: Instant,
+    }
+
+    static SLOT: Mutex<Option<Slot>> = Mutex::new(None);
+
+    fn slot() -> MutexGuard<'static, Option<Slot>> {
+        SLOT.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn start_sweeper() {
+        static STARTED: Once = Once::new();
+        STARTED.call_once(|| {
+            let _ = std::thread::Builder::new()
+                .name("clipy-local-stt-warm".into())
+                .spawn(|| loop {
+                    std::thread::sleep(SWEEP);
+                    let mut slot = slot();
+                    if slot
+                        .as_ref()
+                        .is_some_and(|s| s.users == 0 && s.last_used.elapsed() >= IDLE)
+                    {
+                        *slot = None;
+                    }
+                });
+        });
+    }
+
+    pub(super) fn prewarm(key: Key, factory: Factory) {
+        let mut slot = slot();
+        match slot.as_mut() {
+            Some(s) if s.key == key => {
+                s.last_used = Instant::now();
+                if s.idle.is_none() && s.users == 0 {
+                    s.idle = Worker::spawn(factory).ok();
+                }
+            }
+            // Another model is in use right now: leave it be.
+            Some(s) if s.users > 0 => return,
+            _ => {
+                *slot = Some(Slot {
+                    key,
+                    idle: Worker::spawn(factory).ok(),
+                    users: 0,
+                    last_used: Instant::now(),
+                });
+            }
+        }
+        drop(slot);
+        start_sweeper();
+    }
+
+    /// One transcription's hold on the slot. It takes the warm decoder if
+    /// there is one, and gives back a healthy one when dropped.
+    pub(super) struct Lease {
+        key: Key,
+        pub(super) worker: Option<Worker>,
+    }
+
+    impl Lease {
+        pub(super) fn acquire(key: &Key) -> Lease {
+            let mut slot = slot();
+            let worker = match slot.as_mut() {
+                Some(s) if &s.key == key => {
+                    s.users += 1;
+                    s.last_used = Instant::now();
+                    s.idle.take()
+                }
+                Some(s) if s.users > 0 => None,
+                _ => {
+                    *slot = Some(Slot {
+                        key: key.clone(),
+                        idle: None,
+                        users: 1,
+                        last_used: Instant::now(),
+                    });
+                    None
+                }
+            };
+            Lease {
+                key: key.clone(),
+                worker,
+            }
+        }
+    }
+
+    impl Drop for Lease {
+        fn drop(&mut self) {
+            let mut slot = slot();
+            let Some(s) = slot.as_mut().filter(|s| s.key == self.key) else {
+                return;
+            };
+            s.users = s.users.saturating_sub(1);
+            s.last_used = Instant::now();
+            if s.idle.is_none() {
+                s.idle = self.worker.take();
+            }
+            drop(slot);
+            start_sweeper();
+        }
+    }
 }
 
 pub(crate) trait Decoder {
@@ -261,6 +413,7 @@ impl Drop for Worker {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn transcribe_pieces(
     pcm: &[f32],
     model: LocalModelId,
@@ -268,6 +421,19 @@ pub(crate) fn transcribe_pieces(
     progress: &mut dyn FnMut(f64),
     cancel: &CancelToken,
 ) -> Result<Transcript> {
+    transcribe_pieces_with(pcm, model, factory, None, progress, cancel)
+}
+
+/// `warm`: reuse the decoder kept for this key, and keep this one after.
+fn transcribe_pieces_with(
+    pcm: &[f32],
+    model: LocalModelId,
+    factory: Factory,
+    warm: Option<&warm::Key>,
+    progress: &mut dyn FnMut(f64),
+    cancel: &CancelToken,
+) -> Result<Transcript> {
+    let mut lease = warm.map(warm::Lease::acquire);
     let total = duration_sec(pcm);
     let silences = detect_silences(pcm, SILENCE_NOISE_DB, SILENCE_MIN_SEC);
     let plan = plan_chunks(&silences, total, &chunking_for(model));
@@ -287,7 +453,7 @@ pub(crate) fn transcribe_pieces(
 
     let mut answers: HashMap<usize, Option<PieceAnswer>> = HashMap::new();
     let mut queue: VecDeque<ChunkPlan> = with_speech.iter().copied().collect();
-    let mut worker: Option<Worker> = None;
+    let mut worker: Option<Worker> = lease.as_mut().and_then(|l| l.worker.take());
     let mut deaths_in_a_row = 0usize;
     let report = |answers: &HashMap<usize, Option<PieceAnswer>>, progress: &mut dyn FnMut(f64)| {
         progress((answers.len() + skipped) as f64 / plan.len().max(1) as f64);
@@ -360,7 +526,11 @@ pub(crate) fn transcribe_pieces(
             }
         }
     }
-    drop(worker);
+    match lease.as_mut() {
+        Some(lease) => lease.worker = worker.take(),
+        None => drop(worker),
+    }
+    drop(lease);
 
     // Token-level merge for models with token times (Parakeet), so a sentence
     // running across a cut is kept once; one segment per piece otherwise (Whisper).
@@ -544,6 +714,41 @@ mod tests {
             }) as Box<dyn Decoder>)
         });
         (f, calls)
+    }
+
+    #[test]
+    fn a_warm_decoder_is_reused_until_its_words_change() {
+        let builds = Arc::new(AtomicUsize::new(0));
+        let counting = |builds: Arc<AtomicUsize>| -> Factory {
+            let (inner, _) = factory(None, None);
+            Arc::new(move || {
+                builds.fetch_add(1, Ordering::SeqCst);
+                inner()
+            })
+        };
+        let key = |words: &[&str]| warm::Key {
+            model: LocalModelId::EnglishWords,
+            dir: std::path::PathBuf::from("warm-reuse-test"),
+            words: words.iter().map(|w| w.to_string()).collect(),
+        };
+        let pcm = recording(6.0, &[]);
+        let run = |k: &warm::Key| {
+            transcribe_pieces_with(
+                &pcm,
+                LocalModelId::EnglishWords,
+                counting(builds.clone()),
+                Some(k),
+                &mut |_| {},
+                &CancelToken::new(),
+            )
+            .unwrap()
+        };
+        let first = key(&["Clipy"]);
+        run(&first);
+        run(&first);
+        assert_eq!(builds.load(Ordering::SeqCst), 1, "the second call reuses the loaded decoder");
+        run(&key(&["Clipy", "Parakeet"]));
+        assert_eq!(builds.load(Ordering::SeqCst), 2, "new dictionary words load a new decoder");
     }
 
     #[test]

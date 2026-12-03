@@ -247,7 +247,7 @@ pub fn delete_transcription_model(
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(crate) use imp::{chosen_model, transcribe, ChosenModel};
+pub(crate) use imp::{chosen_model, prewarm, transcribe, ChosenModel};
 
 /// Windows has no Neural Engine, so no FluidAudio model exists there. An
 /// enum with no values keeps the shared code below free of `cfg`s: every
@@ -632,6 +632,17 @@ mod imp {
     /// When the engine was given the words, a word it repeats three or more
     /// times in a row is collapsed to one first (boosting can write a listed
     /// word over and over where nothing was said).
+    /// Starts loading `model` so the transcription that follows (a dictation
+    /// being spoken now) skips the load. Returns at once. The Neural Engine
+    /// models keep themselves loaded.
+    pub(crate) fn prewarm(model: ChosenModel, words: &[String]) {
+        match model {
+            ChosenModel::Sherpa(model) => stt::prewarm_local(model, None, words),
+            #[allow(unreachable_patterns)]
+            ChosenModel::Ane(_) => {}
+        }
+    }
+
     pub(crate) fn transcribe(
         model: ChosenModel,
         pcm: &[f32],

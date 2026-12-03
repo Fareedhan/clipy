@@ -138,10 +138,262 @@ impl Pcm16k {
         }
     }
 
+    /// The samples so far, without the one still being averaged.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn samples(&self) -> &[f32] {
+        &self.out
+    }
+
     /// The samples, and whether the cap cut any off.
     pub(crate) fn finish(mut self) -> (Vec<f32>, bool) {
         self.flush();
         (self.out, self.truncated)
+    }
+}
+
+/// Transcribes a dictation while the key is still held. Each time the
+/// speaker pauses after at least `MIN_PIECE_SEC` of new audio, the audio up
+/// to that pause goes to the chosen model on a background thread, so the
+/// release only waits for the words after the last pause. Cuts fall inside
+/// a pause, so no word is split.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) mod ahead {
+    use super::PCM_RATE;
+    use crate::transcription_models::{self, ChosenModel};
+    use clipy_local_stt::audio::{detect_silences, SILENCE_MIN_SEC, SILENCE_NOISE_DB};
+    use clipy_local_stt::{Gap, Segment, Transcript};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::thread::JoinHandle;
+
+    const MIN_PIECE_SEC: usize = 5;
+    /// How much new audio between looks for a pause.
+    const LOOK_EVERY: usize = PCM_RATE as usize / 4;
+    /// Where in a pause the cut goes, at most this far past its start.
+    const CUT_INTO_PAUSE_SEC: f64 = 0.2;
+    /// A tail shorter than this holds no word.
+    const MIN_TAIL: usize = PCM_RATE as usize * 3 / 10;
+
+    type Part = (usize, Result<Transcript, String>);
+
+    pub(crate) struct Ahead {
+        model: ChosenModel,
+        words: Arc<Vec<String>>,
+        /// Samples handed to the background thread.
+        handed: usize,
+        /// Length at the last look.
+        looked: usize,
+        jobs: Option<mpsc::Sender<(usize, Vec<f32>)>>,
+        join: Option<JoinHandle<Vec<Part>>>,
+        cancel: Arc<AtomicBool>,
+    }
+
+    impl Ahead {
+        pub(crate) fn start(model: ChosenModel, words: Vec<String>) -> std::io::Result<Self> {
+            let words = Arc::new(words);
+            let cancel = Arc::new(AtomicBool::new(false));
+            let (jobs, rx) = mpsc::channel::<(usize, Vec<f32>)>();
+            let (thread_words, thread_cancel) = (words.clone(), cancel.clone());
+            let join = std::thread::Builder::new()
+                .name("clipy-dictation-ahead".into())
+                .spawn(move || {
+                    let mut parts = Vec::new();
+                    for (at, pcm) in rx {
+                        if thread_cancel.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let result =
+                            transcription_models::transcribe(model, &pcm, &thread_cancel, &thread_words);
+                        parts.push((at, result));
+                    }
+                    parts
+                })?;
+            Ok(Self {
+                model,
+                words,
+                handed: 0,
+                looked: 0,
+                jobs: Some(jobs),
+                join: Some(join),
+                cancel,
+            })
+        }
+
+        pub(crate) fn model(&self) -> ChosenModel {
+            self.model
+        }
+
+        /// Called with the whole dictation so far; cheap between looks.
+        pub(crate) fn offer(&mut self, pcm: &[f32]) {
+            if pcm.len() < self.looked + LOOK_EVERY {
+                return;
+            }
+            self.looked = pcm.len();
+            let Some(cut) = next_cut(&pcm[self.handed..]) else {
+                return;
+            };
+            let piece = pcm[self.handed..self.handed + cut].to_vec();
+            let sent = self.jobs.as_ref().is_some_and(|jobs| jobs.send((self.handed, piece)).is_ok());
+            if sent {
+                self.handed += cut;
+            }
+        }
+
+        /// Waits for the pieces already handed over, transcribes the rest,
+        /// and joins them onto one timeline. Blocking.
+        pub(crate) fn finish(mut self, pcm: &[f32]) -> Result<Transcript, String> {
+            drop(self.jobs.take());
+            let mut parts = self
+                .join
+                .take()
+                .and_then(|join| join.join().ok())
+                .ok_or("the dictation transcriber stopped")?;
+            let pieces = parts.len();
+            let handed = self.handed.min(pcm.len());
+            if pcm.len() - handed >= MIN_TAIL {
+                let never = AtomicBool::new(false);
+                let tail = transcription_models::transcribe(self.model, &pcm[handed..], &never, &self.words);
+                parts.push((handed, tail));
+            }
+            tracing::info!(
+                pieces,
+                ahead_ms = handed as u64 * 1000 / u64::from(PCM_RATE),
+                tail_ms = (pcm.len() - handed) as u64 * 1000 / u64::from(PCM_RATE),
+                "dictation transcribed ahead"
+            );
+            let parts = parts
+                .into_iter()
+                .map(|(at, result)| result.map(|t| (at, t)))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(join_parts(parts))
+        }
+    }
+
+    impl Drop for Ahead {
+        /// An abandoned dictation: the thread stops after its current piece.
+        fn drop(&mut self) {
+            self.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Where to cut `fresh` (audio not yet handed over): inside the latest
+    /// pause that starts at least `MIN_PIECE_SEC` in.
+    pub(crate) fn next_cut(fresh: &[f32]) -> Option<usize> {
+        let min = MIN_PIECE_SEC * PCM_RATE as usize;
+        if fresh.len() < min {
+            return None;
+        }
+        let rate = f64::from(PCM_RATE);
+        detect_silences(fresh, SILENCE_NOISE_DB, SILENCE_MIN_SEC)
+            .iter()
+            .rev()
+            .map(|pause| {
+                let into = CUT_INTO_PAUSE_SEC.min((pause.end_sec - pause.start_sec) / 2.0);
+                ((pause.start_sec + into) * rate) as usize
+            })
+            .find(|&cut| cut >= min && cut <= fresh.len())
+    }
+
+    /// Pieces transcribed separately, each starting `at` samples in, as one
+    /// transcript.
+    pub(crate) fn join_parts(parts: Vec<(usize, Transcript)>) -> Transcript {
+        let ms = |at: usize| at as u64 * 1000 / u64::from(PCM_RATE);
+        let language = parts
+            .iter()
+            .filter(|(_, t)| t.language.is_some())
+            .max_by_key(|(_, t)| t.segments.iter().map(|s| s.text.len()).sum::<usize>())
+            .and_then(|(_, t)| t.language.clone());
+        let engine = parts.first().map(|(_, t)| t.engine.clone()).unwrap_or_default();
+        let mut segments: Vec<Segment> = Vec::new();
+        let mut gaps = Vec::new();
+        for (at, t) in parts {
+            let shift = ms(at);
+            // The model ends every piece with a full stop; a piece that goes
+            // on in lowercase was cut mid-sentence.
+            let continues = t
+                .segments
+                .first()
+                .and_then(|s| s.text.trim_start().chars().next())
+                .is_some_and(char::is_lowercase);
+            if continues {
+                if let Some(last) = segments.last_mut() {
+                    let trimmed = last.text.trim_end();
+                    if trimmed.ends_with('.') && !trimmed.ends_with("..") {
+                        last.text = trimmed[..trimmed.len() - 1].to_string();
+                    }
+                }
+            }
+            segments.extend(t.segments.into_iter().map(|s| Segment {
+                start_ms: s.start_ms + shift,
+                end_ms: s.end_ms + shift,
+                text: s.text,
+            }));
+            gaps.extend(t.gaps.into_iter().map(|g| Gap {
+                start_ms: g.start_ms + shift,
+                end_ms: g.end_ms + shift,
+                reason: g.reason,
+            }));
+        }
+        Transcript {
+            segments,
+            engine,
+            language,
+            gaps,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn audio(spans: &[(f64, bool)]) -> Vec<f32> {
+            let mut pcm = Vec::new();
+            for &(sec, speech) in spans {
+                let n = (sec * f64::from(PCM_RATE)) as usize;
+                pcm.extend((0..n).map(|i| if speech { (i as f32 * 0.07).sin() * 0.5 } else { 0.0 }));
+            }
+            pcm
+        }
+
+        #[test]
+        fn cuts_inside_the_first_pause_after_five_seconds_only() {
+            let rate = PCM_RATE as usize;
+            assert_eq!(next_cut(&audio(&[(4.0, true)])), None);
+            // A pause at 2 s is too early; speech with no pause gives no cut.
+            assert_eq!(next_cut(&audio(&[(2.0, true), (0.6, false), (4.0, true)])), None);
+            assert_eq!(next_cut(&audio(&[(7.0, true)])), None);
+            let cut = next_cut(&audio(&[(6.0, true), (0.6, false), (1.0, true)])).unwrap();
+            assert!(cut > 6 * rate && cut < 6 * rate + rate * 6 / 10, "{cut}");
+            // A pause still running at the end is cut into, too.
+            let cut = next_cut(&audio(&[(6.0, true), (0.5, false)])).unwrap();
+            assert!(cut > 6 * rate && cut <= 6 * rate + rate / 2, "{cut}");
+        }
+
+        #[test]
+        fn joined_parts_land_on_one_timeline() {
+            let part = |text: &str, language: Option<&str>| Transcript {
+                segments: vec![Segment {
+                    start_ms: 100,
+                    end_ms: 900,
+                    text: text.into(),
+                }],
+                engine: "local:parakeet-en".into(),
+                language: language.map(str::to_string),
+                gaps: vec![],
+            };
+            let joined = join_parts(vec![
+                (0, part("first sentence here.", Some("en"))),
+                (PCM_RATE as usize * 6, part("and it goes on.", None)),
+                (PCM_RATE as usize * 9, part("New sentence.", None)),
+            ]);
+            let times: Vec<_> = joined.segments.iter().map(|s| (s.start_ms, s.end_ms)).collect();
+            assert_eq!(times, [(100, 900), (6100, 6900), (9100, 9900)]);
+            let texts: Vec<_> = joined.segments.iter().map(|s| s.text.as_str()).collect();
+            assert_eq!(texts, ["first sentence here", "and it goes on.", "New sentence."]);
+            assert_eq!(joined.language.as_deref(), Some("en"));
+            assert_eq!(joined.engine, "local:parakeet-en");
+        }
     }
 }
 
@@ -644,7 +896,7 @@ mod mac {
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) use win::{start, Capture};
+pub(crate) use win::{start, Capture, Heard};
 
 /// Windows: the same microphone-only capture, with no live recognizer
 /// (Windows has no on-device engine to stream to). The audio goes into the
@@ -671,7 +923,15 @@ mod win {
     /// dropping it tells the thread to stop the microphone and exit.
     pub(crate) struct Capture {
         flags: Arc<Flags>,
-        join: Option<JoinHandle<Vec<f32>>>,
+        join: Option<JoinHandle<Heard>>,
+    }
+
+    /// What a stopped capture hands back: the 16 kHz copy, and the
+    /// transcriber that has been working through it during the hold.
+    #[derive(Default)]
+    pub(crate) struct Heard {
+        pub(crate) pcm: Vec<f32>,
+        pub(crate) ahead: Option<super::ahead::Ahead>,
     }
 
     #[derive(Default)]
@@ -688,7 +948,11 @@ mod win {
     /// async runtime's worker threads (`spawn_blocking`): opening a WASAPI
     /// stream can take a moment, and the capturer needs the runtime's
     /// context for its forwarding task.
-    pub(crate) fn start(app: &AppHandle, device_id: Option<String>) -> anyhow::Result<Capture> {
+    pub(crate) fn start(
+        app: &AppHandle,
+        device_id: Option<String>,
+        ahead: Option<super::ahead::Ahead>,
+    ) -> anyhow::Result<Capture> {
         let opened = MicCapturer::start_with_device(device_id.as_deref()).or_else(|error| {
             if device_id.is_none() {
                 return Err(error);
@@ -707,7 +971,7 @@ mod win {
         let thread_app = app.clone();
         let join = std::thread::Builder::new()
             .name("clipy-dictation".into())
-            .spawn(move || pump(thread_app, mic, rx, thread_flags))?;
+            .spawn(move || pump(thread_app, mic, rx, thread_flags, ahead))?;
         Ok(Capture {
             flags,
             join: Some(join),
@@ -725,8 +989,8 @@ mod win {
         /// `talk.rs` treats both platforms alike.
         pub(crate) fn recognize(&self) {}
 
-        /// Stops the microphone and returns the 16 kHz copy. Blocking.
-        pub(crate) fn stop(mut self) -> Vec<f32> {
+        /// Stops the microphone and returns what was heard. Blocking.
+        pub(crate) fn stop(mut self) -> Heard {
             self.flags.released.store(true, Ordering::SeqCst);
             self.flags.done.store(true, Ordering::SeqCst);
             self.join
@@ -757,7 +1021,8 @@ mod win {
         mic: MicCapturer,
         mut rx: tokio::sync::mpsc::Receiver<crate::capture::windows::AudioChunk>,
         flags: Arc<Flags>,
-    ) -> Vec<f32> {
+        mut ahead: Option<super::ahead::Ahead>,
+    ) -> Heard {
         let started = Instant::now();
         let mut pcm = Pcm16k::new(MAX_PCM_SECONDS);
         let mut meter = LevelMeter::default();
@@ -765,6 +1030,9 @@ mod win {
         let mut take = |samples: &[f32], rate: u32, channels: u16, levels: bool| {
             chunks += 1;
             pcm.push(&downmix(samples, channels), rate);
+            if let Some(ahead) = ahead.as_mut() {
+                ahead.offer(pcm.samples());
+            }
             if levels {
                 let now_ms = started.elapsed().as_millis() as u64;
                 let level = crate::capture::level::samples_level(samples);
@@ -803,7 +1071,7 @@ mod win {
         }
         drop(take);
         if flags.discard.load(Ordering::SeqCst) {
-            return Vec::new();
+            return Heard::default();
         }
         let (pcm, truncated) = pcm.finish();
         tracing::info!(
@@ -812,7 +1080,7 @@ mod win {
             truncated,
             "dictation capture stopped"
         );
-        pcm
+        Heard { pcm, ahead }
     }
 }
 
