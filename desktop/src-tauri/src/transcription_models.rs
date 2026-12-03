@@ -622,16 +622,6 @@ mod imp {
         Ok(())
     }
 
-    /// Transcribes 16 kHz mono samples with `model`. Blocking; call it from
-    /// the processing thread. `words` are the take's dictionary words
-    /// (`transcription_dictionary::prompt_words`): `english-words` gets them
-    /// as hotwords, Parakeet English on the Neural Engine as vocabulary
-    /// boosting terms (with the saved "sounds like" spellings as aliases,
-    /// `transcription_dictionary::boost_terms`), the others ignore them, and
-    /// every model's transcript still gets the spelling pass afterwards.
-    /// When the engine was given the words, a word it repeats three or more
-    /// times in a row is collapsed to one first (boosting can write a listed
-    /// word over and over where nothing was said).
     /// Starts loading `model` so the transcription that follows (a dictation
     /// being spoken now) skips the load. Returns at once. The Neural Engine
     /// models keep themselves loaded.
@@ -643,6 +633,16 @@ mod imp {
         }
     }
 
+    /// Transcribes 16 kHz mono samples with `model`. Blocking; call it from
+    /// the processing thread. `words` are the take's dictionary words
+    /// (`transcription_dictionary::prompt_words`): `english-words` gets them
+    /// as hotwords, Parakeet English on the Neural Engine as vocabulary
+    /// boosting terms (with the saved "sounds like" spellings as aliases,
+    /// `transcription_dictionary::boost_terms`), the others ignore them, and
+    /// every model's transcript still gets the spelling pass afterwards.
+    /// When the engine was given the words, a word it repeats three or more
+    /// times in a row is collapsed to one first (boosting can write a listed
+    /// word over and over where nothing was said).
     pub(crate) fn transcribe(
         model: ChosenModel,
         pcm: &[f32],
